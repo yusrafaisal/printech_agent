@@ -1,0 +1,39 @@
+S# Environment variables — contains secrets
+.env
+.claude/
+
+# Local editor settings
+.vscode/
+
+# Excel data files — confidential company data
+*.xls
+*.xlsx
+
+# Timestamp files — auto-generated, not needed in repo
+last_updated.txt
+last_updated_payables.txt
+phases.txt
+
+# PDF folders — generated/sample artifacts
+generated_pdfs/
+sample_pdfs/
+
+# Runtime logs
+logs/
+
+# Python cache
+__pycache__/
+**/__pycache__/
+agents/__pycache__/
+routes/__pycache__/
+tools/__pycache__/
+*.pyc
+*.pyo
+
+# Next.js build output
+printtech-ui/.next/
+printtech-ui/node_modules/
+
+# OS files
+.DS_Store
+Thumbs.db

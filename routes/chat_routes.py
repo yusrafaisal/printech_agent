@@ -1,0 +1,347 @@
+"""
+routes/chat_routes.py
+Chat streaming, conversation management, draft send/cancel.
+"""
+import json
+import uuid
+import asyncio
+from fastapi import APIRouter, Depends
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
+from sqlalchemy import text
+from langchain_core.messages import AIMessage, HumanMessage
+
+from auth import get_current_user
+from database import get_engine
+from config import MAX_CONVERSATIONS, MAX_MESSAGES_PER_CONVERSATION
+from tools.email import send_email, cancel_email, get_draft, capture_draft_from_llm_output
+
+router = APIRouter(tags=["chat"])
+
+# In-memory chat history: session_key -> list of {role, content}
+_histories: dict = {}
+
+
+# ── Models ──
+
+class ChatRequest(BaseModel):
+    session_id: str
+    message: str
+    agent_type: str = "receivable"   # receivable | payable | sales_tax
+    selected_tool: str | None = None  # "pdf" | "email" | None
+
+
+class CreateConversationRequest(BaseModel):
+    title: str = "New Conversation"
+
+
+class RenameConversationRequest(BaseModel):
+    title: str
+
+
+class UpdateDraftRequest(BaseModel):
+    to_emails: list[str]
+    cc_emails: list[str]
+    subject: str
+    body: str
+    filename: str | None = None
+
+
+# ── Helpers ──
+
+def _session_key(user_id: int, session_id: str) -> str:
+    return f"{user_id}_{session_id}"
+
+
+def _load_history(session_key: str, engine, session_id: str) -> list:
+    """Load last 20 messages from DB into LangChain message list."""
+    if session_key in _histories:
+        return _histories[session_key]
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text("""
+                SELECT role, content FROM messages
+                WHERE conversation_id = :cid
+                ORDER BY created_at DESC LIMIT 20
+            """),
+            {"cid": session_id}
+        ).fetchall()
+    msgs = []
+    for r in reversed(rows):
+        if r.role == "user":
+            msgs.append(HumanMessage(content=r.content))
+        else:
+            msgs.append(AIMessage(content=r.content))
+    _histories[session_key] = msgs
+    return msgs
+
+
+def _save_messages(engine, session_id: str, user_msg: str, assistant_msg: str):
+    with engine.connect() as conn:
+        conn.execute(
+            text("INSERT INTO messages (conversation_id, role, content) VALUES (:cid, 'user', :c)"),
+            {"cid": session_id, "c": user_msg}
+        )
+        conn.execute(
+            text("INSERT INTO messages (conversation_id, role, content) VALUES (:cid, 'assistant', :c)"),
+            {"cid": session_id, "c": assistant_msg}
+        )
+        conn.execute(
+            text("""
+                UPDATE conversations SET updated_at = NOW(),
+                title = CASE WHEN title = 'New Conversation' THEN :title ELSE title END
+                WHERE id = :cid
+            """),
+            {"cid": session_id, "title": user_msg[:50]}
+        )
+        conn.commit()
+
+
+async def _stream_text(text: str):
+    yield f"data: {json.dumps({'chunk': text})}\n\n"
+    yield f"data: {json.dumps({'done': True})}\n\n"
+
+
+def _get_agent(agent_type: str):
+    if agent_type == "receivable":
+        from agents.receivable_agent import run_agent_stream
+        return run_agent_stream
+    elif agent_type == "payable":
+        # from agents.payable_agent import run_agent_stream
+        return None
+    elif agent_type == "sales_tax":
+        # from agents.sales_tax_agent import run_agent_stream
+        return None
+    return None
+
+
+def _check_agent_access(agents: list, agent_type: str) -> bool:
+    return agent_type in agents
+
+
+# ── Chat stream endpoint ──
+
+@router.post("/chat/stream")
+async def chat_stream(req: ChatRequest, current_user: dict = Depends(get_current_user)):
+    engine       = get_engine()
+    user_id      = current_user["user_id"]
+    session_key  = _session_key(user_id, req.session_id)
+    agents       = current_user.get("agents", ["receivable", "payable", "sales_tax"])
+
+    # Access check
+    if not _check_agent_access(agents, req.agent_type):
+        return StreamingResponse(
+            _stream_text(f"You don't have access to the {req.agent_type} agent."),
+            media_type="text/event-stream"
+        )
+
+    # Message limit check
+    with engine.connect() as conn:
+        count = conn.execute(
+            text("SELECT COUNT(*) FROM messages WHERE conversation_id = :cid AND role = 'user'"),
+            {"cid": req.session_id}
+        ).scalar()
+    if count >= MAX_MESSAGES_PER_CONVERSATION:
+        return StreamingResponse(
+            _stream_text(f"Conversation limit reached ({MAX_MESSAGES_PER_CONVERSATION} messages). Please start a new conversation."),
+            media_type="text/event-stream"
+        )
+
+    history = _load_history(session_key, engine, req.session_id)
+
+    async def generate():
+        full_answer = ""
+
+        # Get agent runner
+        run_agent = _get_agent(req.agent_type)
+        if run_agent is None:
+            msg = f"{req.agent_type.replace('_', ' ').title()} agent not yet implemented."
+            async for chunk in _stream_text(msg):
+                yield chunk
+            return
+
+        tool_hint = ""
+        if req.selected_tool == "pdf":
+            tool_hint = " [User wants a PDF of the results]"
+        elif req.selected_tool == "email":
+            tool_hint = " [User wants to email the results]"
+        history.append(HumanMessage(content=req.message + tool_hint))
+
+        try:
+            async for chunk in run_agent(session_key, history):
+                full_answer += chunk
+                yield f"data: {json.dumps({'chunk': chunk})}\n\n"
+        except Exception as e:
+            full_answer = f"An error occurred: {str(e)}"
+            yield f"data: {json.dumps({'chunk': full_answer})}\n\n"
+
+        # Capture draft if agent produced one
+        capture_draft_from_llm_output(full_answer, session_key)
+
+        if get_draft(session_key):
+            draft = get_draft(session_key)
+            draft_block = (
+                f"\n\n---\n[Email Draft]\n"
+                f"To: {', '.join(draft.get('to_emails', []))}\n"
+                f"CC: {', '.join(draft.get('cc_emails', []))}\n"
+                f"Subject: {draft.get('subject', '')}\n"
+                f"Body:\n{draft.get('body', '')}\n"
+                f"Attachment: {draft.get('filename') or 'None'}\n---"
+            )
+            full_answer += draft_block
+            yield f"data: {json.dumps({'chunk': draft_block})}\n\n"
+
+        yield f"data: {json.dumps({'done': True})}\n\n"
+
+        # Update history
+        history.append(AIMessage(content=full_answer))
+        _histories[session_key] = history
+
+        # Save to DB
+        asyncio.create_task(asyncio.to_thread(
+            _save_messages, engine, req.session_id, req.message, full_answer
+        ))
+
+    return StreamingResponse(generate(), media_type="text/event-stream")
+
+
+# ── Draft send/cancel endpoints ──
+
+@router.post("/chat/{session_id}/draft/send")
+async def send_draft(session_id: str, current_user: dict = Depends(get_current_user)):
+    session_key = _session_key(current_user["user_id"], session_id)
+    result = send_email(session_key)
+    return result
+
+
+@router.post("/chat/{session_id}/draft/cancel")
+async def cancel_draft(session_id: str, current_user: dict = Depends(get_current_user)):
+    session_key = _session_key(current_user["user_id"], session_id)
+    msg = cancel_email(session_key)
+    return {"success": True, "message": msg}
+
+
+@router.post("/chat/{session_id}/draft/update")
+async def update_draft(session_id: str, req: UpdateDraftRequest, current_user: dict = Depends(get_current_user)):
+    from tools.email import save_draft, get_draft
+    session_key = _session_key(current_user["user_id"], session_id)
+    existing = get_draft(session_key)
+    save_draft(
+        session_key=session_key,
+        to_emails=req.to_emails,
+        cc_emails=req.cc_emails,
+        subject=req.subject,
+        body=req.body,
+        filepath=existing.get("filepath") if existing else None,
+        filename=req.filename or (existing.get("filename") if existing else None),
+    )
+    return {"success": True}
+
+
+# ── Conversation management ──
+
+@router.get("/conversations")
+async def get_conversations(current_user: dict = Depends(get_current_user)):
+    engine = get_engine()
+    with engine.connect() as conn:
+        rows = conn.execute(text("""
+            SELECT c.id, c.title, c.created_at, c.updated_at,
+                   COUNT(m.id) FILTER (WHERE m.role = 'user') as user_message_count
+            FROM conversations c
+            LEFT JOIN messages m ON m.conversation_id = c.id
+            WHERE c.user_id = :uid
+            GROUP BY c.id, c.title, c.created_at, c.updated_at
+            ORDER BY c.updated_at DESC
+        """), {"uid": current_user["user_id"]}).fetchall()
+    return {
+        "conversations": [dict(r._mapping) for r in rows],
+        "limit": MAX_CONVERSATIONS,
+    }
+
+
+@router.post("/conversations")
+async def create_conversation(req: CreateConversationRequest, current_user: dict = Depends(get_current_user)):
+    engine = get_engine()
+    with engine.connect() as conn:
+        count = conn.execute(
+            text("SELECT COUNT(*) FROM conversations WHERE user_id = :uid"),
+            {"uid": current_user["user_id"]}
+        ).scalar()
+        if count >= MAX_CONVERSATIONS:
+            return {"error": f"Maximum {MAX_CONVERSATIONS} conversations reached. Delete one to continue."}
+        conv_id = str(uuid.uuid4())
+        conn.execute(
+            text("INSERT INTO conversations (id, user_id, title) VALUES (:id, :uid, :title)"),
+            {"id": conv_id, "uid": current_user["user_id"], "title": req.title}
+        )
+        conn.commit()
+    return {"id": conv_id, "title": req.title}
+
+
+@router.get("/conversations/{conv_id}/messages")
+async def get_messages(conv_id: str, current_user: dict = Depends(get_current_user)):
+    engine = get_engine()
+    with engine.connect() as conn:
+        conv = conn.execute(
+            text("SELECT id FROM conversations WHERE id = :id AND user_id = :uid"),
+            {"id": conv_id, "uid": current_user["user_id"]}
+        ).fetchone()
+        if not conv:
+            return {"error": "Conversation not found"}
+        rows = conn.execute(
+            text("SELECT role, content, created_at FROM messages WHERE conversation_id = :cid ORDER BY created_at ASC"),
+            {"cid": conv_id}
+        ).fetchall()
+    return {"messages": [dict(r._mapping) for r in rows]}
+
+
+@router.patch("/conversations/{conv_id}")
+async def rename_conversation(conv_id: str, req: RenameConversationRequest, current_user: dict = Depends(get_current_user)):
+    engine = get_engine()
+    with engine.connect() as conn:
+        conn.execute(
+            text("UPDATE conversations SET title = :title, updated_at = NOW() WHERE id = :id AND user_id = :uid"),
+            {"title": req.title, "id": conv_id, "uid": current_user["user_id"]}
+        )
+        conn.commit()
+    return {"status": "renamed"}
+
+
+@router.delete("/conversations/{conv_id}")
+async def delete_conversation(conv_id: str, current_user: dict = Depends(get_current_user)):
+    engine = get_engine()
+    with engine.connect() as conn:
+        conn.execute(
+            text("DELETE FROM conversations WHERE id = :id AND user_id = :uid"),
+            {"id": conv_id, "uid": current_user["user_id"]}
+        )
+        conn.commit()
+    session_key = _session_key(current_user["user_id"], conv_id)
+    _histories.pop(session_key, None)
+    return {"status": "deleted"}
+
+
+@router.delete("/chat/{session_id}")
+async def clear_session(session_id: str, current_user: dict = Depends(get_current_user)):
+    engine = get_engine()
+    with engine.connect() as conn:
+        conn.execute(text("DELETE FROM messages WHERE conversation_id = :cid"), {"cid": session_id})
+        conn.execute(
+            text("UPDATE conversations SET updated_at = NOW(), title = 'New Conversation' WHERE id = :cid AND user_id = :uid"),
+            {"cid": session_id, "uid": current_user["user_id"]}
+        )
+        conn.commit()
+    session_key = _session_key(current_user["user_id"], session_id)
+    _histories.pop(session_key, None)
+    return {"status": "cleared"}
+
+
+# ── Utility ──
+
+@router.get("/last-updated")
+async def last_updated():
+    try:
+        with open("last_updated.txt") as f:
+            return {"last_updated": f.read().strip()}
+    except Exception:
+        return {"last_updated": "Unknown"}
