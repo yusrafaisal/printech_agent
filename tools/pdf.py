@@ -3,6 +3,7 @@ tools/pdf.py
 Two PDF modes:
 1. generate_receivables_pdf — ERP-style invoice PDF (follows ERP formatting exactly)
 2. generate_generic_pdf — dynamic table PDF for any query result (summaries, totals, etc.)
+3. generate_payables_pdf — ERP-style PDF for payables 
 """
 import os
 import uuid
@@ -200,7 +201,13 @@ def _total_cells(row: dict, label: str) -> list:
     ]
 
 
-def _build_invoice_data_table(table_data, bold_rows, red_due_rows):
+def _build_invoice_data_table(
+    table_data, bold_rows, red_due_rows,
+    customer_name_rows=None, salesman_total_rows=None
+):
+    customer_name_rows  = customer_name_rows  or []
+    salesman_total_rows = salesman_total_rows or []
+
     t = Table(table_data, colWidths=INVOICE_COL_WIDTHS)
     cmds = [
         ("FONTNAME",      (0,0), (-1,-1), "Helvetica"),
@@ -217,22 +224,29 @@ def _build_invoice_data_table(table_data, bold_rows, red_due_rows):
     for col in range(0, 5):
         cmds.append(("ALIGN", (col, 0), (col, -1), "LEFT"))
     for r in bold_rows:
-        cmds.append(("FONTNAME",   (0, r), (-1, r), "Helvetica-Bold"))
-        cmds.append(("BACKGROUND", (0, r), (-1, r), LIGHT_GRAY))
+        cmds.append(("FONTNAME",      (0, r), (-1, r), "Helvetica-Bold"))
+        cmds.append(("BACKGROUND",    (0, r), (-1, r), LIGHT_GRAY))
     for r in red_due_rows:
-        cmds.append(("TEXTCOLOR",  (6, r), (6, r), RED))
+        cmds.append(("TEXTCOLOR",     (6, r), (6, r), RED))
+    for r in customer_name_rows:
+        cmds.append(("TEXTCOLOR",     (0, r), (-1, r), GREEN))
+        cmds.append(("SPAN",          (0, r), (-1, r)))
+        cmds.append(("TOPPADDING",    (0, r), (-1, r), 4))
+        cmds.append(("BOTTOMPADDING", (0, r), (-1, r), 4))
+    for r in salesman_total_rows:                        # ← NEW
+        cmds.append(("TEXTCOLOR",     (0, r), (-1, r), GREEN))
+        cmds.append(("BACKGROUND",    (0, r), (-1, r), colors.HexColor("#e8f5e9")))
+
     t.setStyle(TableStyle(cmds))
     return t
 
-
-# ── PUBLIC: ERP-style invoice PDF ──
+# ── RECEIVABLES ──
 
 def generate_receivables_pdf(
     rows: list,
     entity_name: str,
     filters: dict = None
 ) -> tuple[str, str, str]:
-    """ERP-style PDF for invoice data (follows ERP formatting exactly)."""
     filename = f"receivables_{str(uuid.uuid4())[:8]}.pdf"
     doc, filepath = _new_doc(filename)
     styles = _styles()
@@ -245,16 +259,38 @@ def generate_receivables_pdf(
 
     elements.append(_invoice_col_header())
 
-    table_data   = []
-    bold_rows    = []
-    red_due_rows = []
-    invoice_count = 0
-    current_section = None
+    table_data         = []
+    bold_rows          = []
+    red_due_rows       = []
+    customer_name_rows = []
+    salesman_total_rows = []        # ← NEW
+    invoice_count      = 0
+    current_section    = None
+    current_customer   = None
 
     for row in rows:
-        rt = str(row.get("row_type", ""))
-        ll = str(row.get("line_label") or "")
-        sl = row.get("section_label")
+        rt    = str(row.get("row_type", ""))
+        ll    = str(row.get("line_label") or "")
+        sl    = row.get("section_label")
+        cname = row.get("customer_name") or ""
+
+        # Customer name heading
+        if rt == "customer_header" and cname and cname != current_customer:
+            current_customer = cname
+            current_section = None
+            idx = len(table_data)
+            table_data.append([cname.upper()] + [""] * 11)
+            bold_rows.append(idx)
+            customer_name_rows.append(idx)
+            continue
+
+        if rt == "invoice" and cname and cname != current_customer:
+            current_customer = cname
+            current_section  = None
+            idx = len(table_data)
+            table_data.append([cname.upper()] + [""] * 11)
+            bold_rows.append(idx)
+            customer_name_rows.append(idx)
 
         if rt == "invoice":
             if sl and sl != current_section:
@@ -287,9 +323,19 @@ def generate_receivables_pdf(
             cells = _total_cells(row, "Customer Total")
             bold_rows.append(len(table_data))
             table_data.append(cells)
+            current_customer = None
+
+        elif rt == "salesman_total":              # ← NEW BLOCK
+            cells = _total_cells(row, "Salesman Total")
+            bold_rows.append(len(table_data))
+            salesman_total_rows.append(len(table_data))
+            table_data.append(cells)
 
     if table_data:
-        elements.append(_build_invoice_data_table(table_data, bold_rows, red_due_rows))
+        elements.append(_build_invoice_data_table(
+            table_data, bold_rows, red_due_rows,
+            customer_name_rows, salesman_total_rows    # ← pass both
+        ))
 
     elements += _build_footer(styles, invoice_count)
     doc.build(elements)
@@ -299,7 +345,7 @@ def generate_receivables_pdf(
 # ── PUBLIC: Generic dynamic PDF ──
 
 SKIP_COLS = {
-    "id", "row_type", "customer_code", "salesman_code",
+    "id", "row_type", "customer_code", "salesman_code", "supplier_code",
     "days_1_7", "days_8_14", "days_15_21", "days_21_28",
     "line_label", "section_label", "remarks"
 }
@@ -404,6 +450,156 @@ def generate_generic_pdf(
     elements.append(t)
     elements += _build_footer(styles, len(rows))
 
+    doc.build(elements)
+    return filepath, filename, _make_url(filename)
+
+
+# ── PAYABLE PDF ──
+
+PAYABLE_COL_WIDTHS = [26*mm, 20*mm, 28*mm, 20*mm, 12*mm, 12*mm, 26*mm, 24*mm, 22*mm, 20*mm, 22*mm, 24*mm]
+PAYABLE_HEADERS = [
+    "PV. No.", "Bill\nDate", "Bill No.", "PV\nDate",
+    "Credit\nDays", "Due\nDays",
+    "Total Invoice\nAmount", "Remaining\nAmount",
+    "Due\nAmount", "0-30\nDays", "Over 30\nDays", "Balance"
+]
+PAYABLE_NUM_COLS = list(range(6, 12))
+
+
+def _payable_col_header():
+    t = Table([PAYABLE_HEADERS], colWidths=PAYABLE_COL_WIDTHS, repeatRows=1)
+    t.setStyle(TableStyle([
+        ("FONTNAME",      (0,0), (-1,-1), "Helvetica-Bold"),
+        ("FONTSIZE",      (0,0), (-1,-1), 7),
+        ("ALIGN",         (0,0), (-1,-1), "CENTER"),
+        ("VALIGN",        (0,0), (-1,-1), "MIDDLE"),
+        ("BACKGROUND",    (0,0), (-1,-1), LIGHT_GRAY),
+        ("GRID",          (0,0), (-1,-1), 0.4, MID_GRAY),
+        ("TOPPADDING",    (0,0), (-1,-1), 3),
+        ("BOTTOMPADDING", (0,0), (-1,-1), 3),
+        ("TEXTCOLOR",     (8,0), (8,0), RED),  # Due Amount header red
+    ]))
+    return t
+
+
+def _payable_invoice_cells(row: dict) -> list:
+    return [
+        str(row.get("pv_no") or row.get("line_label") or ""),
+        _fmt_date(row.get("bill_date")),
+        str(row.get("bill_no") or ""),
+        _fmt_date(row.get("pv_date")),
+        _int_or_blank(row.get("credit_days")),
+        _int_or_blank(row.get("due_days")),
+        _fmt_amt(row.get("total_invoice_amount")),
+        _fmt_amt(row.get("remaining_amount")),
+        _fmt_amt(row.get("due_amount")),
+        _fmt_amt(row.get("days_0_30")),
+        _fmt_amt(row.get("over_30_days")),
+        _fmt_amt(row.get("balance")),
+    ]
+
+
+def _payable_total_cells(row: dict, label: str) -> list:
+    return [
+        label, "", "", "", "", "",
+        _fmt_amt(row.get("total_invoice_amount")),
+        _fmt_amt(row.get("remaining_amount")),
+        _fmt_amt(row.get("due_amount")),
+        _fmt_amt(row.get("days_0_30")),
+        _fmt_amt(row.get("over_30_days")),
+        _fmt_amt(row.get("balance")),
+    ]
+
+
+def generate_payables_pdf(
+    rows: list,
+    entity_name: str,
+    filters: dict = None
+) -> tuple[str, str, str]:
+    """ERP-style PDF for payables invoice data."""
+    filename = f"payables_{str(uuid.uuid4())[:8]}.pdf"
+    doc, filepath = _new_doc(filename)
+    styles = _styles()
+    now = datetime.now()
+    elements = _build_header(styles, as_on=now.strftime("%d/%m/%Y"), subtitle="AGING PAYABLES")
+
+    if entity_name:
+        elements.append(Paragraph(entity_name.upper(), styles["entity"]))
+        elements.append(Spacer(1, 1*mm))
+
+    elements.append(_payable_col_header())
+
+    table_data   = []
+    bold_rows    = []
+    red_due_rows = []
+    invoice_count = 0
+    current_supplier = None
+
+    for row in rows:
+        rt = str(row.get("row_type", ""))
+        ll = str(row.get("line_label") or "")
+        supplier = row.get("supplier_name", "")
+
+        # Insert supplier heading when supplier changes
+        if supplier and supplier != current_supplier and rt in ("invoice", "advance", "special_entry"):
+            current_supplier = supplier
+            sup_code = row.get("supplier_code", "")
+            heading = f"{sup_code} - {supplier}" if sup_code else supplier
+            table_data.append([heading] + [""] * 11)
+            bold_rows.append(len(table_data) - 1)
+
+        if rt in ("invoice", "advance", "special_entry"):
+            cells = _payable_invoice_cells(row)
+            due = row.get("due_amount")
+            if due and float(due) > 0:
+                red_due_rows.append(len(table_data))
+            table_data.append(cells)
+            if rt == "invoice":
+                invoice_count += 1
+
+        elif rt == "supplier_total":
+            # Show supplier heading if not already shown
+            if supplier and supplier != current_supplier:
+                current_supplier = supplier
+                sup_code = row.get("supplier_code", "")
+                heading = f"{sup_code} - {supplier}" if sup_code else supplier
+                table_data.append([heading] + [""] * 11)
+                bold_rows.append(len(table_data) - 1)
+            cells = _payable_total_cells(row, "Total")
+            bold_rows.append(len(table_data))
+            table_data.append(cells)
+            current_supplier = None
+
+        elif rt == "grand_total":
+            cells = _payable_total_cells(row, "Grand Total")
+            bold_rows.append(len(table_data))
+            table_data.append(cells)
+
+    if table_data:
+        t = Table(table_data, colWidths=PAYABLE_COL_WIDTHS)
+        cmds = [
+            ("FONTNAME",      (0,0), (-1,-1), "Helvetica"),
+            ("FONTSIZE",      (0,0), (-1,-1), 7),
+            ("VALIGN",        (0,0), (-1,-1), "MIDDLE"),
+            ("TOPPADDING",    (0,0), (-1,-1), 2),
+            ("BOTTOMPADDING", (0,0), (-1,-1), 2),
+            ("LEFTPADDING",   (0,0), (-1,-1), 3),
+            ("RIGHTPADDING",  (0,0), (-1,-1), 3),
+            ("LINEBELOW",     (0,0), (-1,-1), 0.3, MID_GRAY),
+        ]
+        for col in PAYABLE_NUM_COLS:
+            cmds.append(("ALIGN", (col, 0), (col, -1), "RIGHT"))
+        for col in range(0, 6):
+            cmds.append(("ALIGN", (col, 0), (col, -1), "LEFT"))
+        for r in bold_rows:
+            cmds.append(("FONTNAME",   (0, r), (-1, r), "Helvetica-Bold"))
+            cmds.append(("BACKGROUND", (0, r), (-1, r), LIGHT_GRAY))
+        for r in red_due_rows:
+            cmds.append(("TEXTCOLOR",  (8, r), (8, r), RED))
+        t.setStyle(TableStyle(cmds))
+        elements.append(t)
+
+    elements += _build_footer(styles, invoice_count)
     doc.build(elements)
     return filepath, filename, _make_url(filename)
 

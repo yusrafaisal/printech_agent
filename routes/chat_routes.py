@@ -5,6 +5,7 @@ Chat streaming, conversation management, draft send/cancel.
 import json
 import uuid
 import asyncio
+import os
 from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
@@ -17,6 +18,8 @@ from config import MAX_CONVERSATIONS, MAX_MESSAGES_PER_CONVERSATION
 from tools.email import send_email, cancel_email, get_draft, capture_draft_from_llm_output
 
 router = APIRouter(tags=["chat"])
+
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # In-memory chat history: session_key -> list of {role, content}
 _histories: dict = {}
@@ -107,8 +110,8 @@ def _get_agent(agent_type: str):
         from agents.receivable_agent import run_agent_stream
         return run_agent_stream
     elif agent_type == "payable":
-        # from agents.payable_agent import run_agent_stream
-        return None
+        from agents.payable_agent import run_agent_stream
+        return run_agent_stream
     elif agent_type == "sales_tax":
         # from agents.sales_tax_agent import run_agent_stream
         return None
@@ -117,6 +120,16 @@ def _get_agent(agent_type: str):
 
 def _check_agent_access(agents: list, agent_type: str) -> bool:
     return agent_type in agents
+
+
+def _read_last_updated(filename: str) -> str:
+    path = os.path.join(BASE_DIR, filename)
+    try:
+        with open(path, "r") as f:
+            value = f.read().strip()
+            return value or "Unknown"
+    except Exception:
+        return "Unknown"
 
 
 # ── Chat stream endpoint ──
@@ -236,6 +249,14 @@ async def update_draft(session_id: str, req: UpdateDraftRequest, current_user: d
         filename=req.filename or (existing.get("filename") if existing else None),
     )
     return {"success": True}
+
+
+@router.get("/last-updated")
+async def last_updated():
+    return {
+        "receivable": _read_last_updated("last_updated.txt"),
+        "payable": _read_last_updated("last_updated_payables.txt"),
+    }
 
 
 # ── Conversation management ──

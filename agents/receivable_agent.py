@@ -45,6 +45,11 @@ QUERY RULES:
     over_90_days, balance, row_type, section_label, line_label
     Never add customer_name or salesman_name to invoice SELECT queries.
 - SALESMAN queries: filter by salesman_name, not customer_name
+- To show all customers under a salesman including zero-invoice ones:
+    SELECT * FROM aging_receivables 
+    WHERE REGEXP_REPLACE(salesman_name,'\\s+',' ','g') ILIKE '%name%'
+    AND row_type IN ('customer_header', 'customer_total', 'invoice')
+    ORDER BY id ASC
 - For large results (>10 rows), suggest generating a PDF.
 - Format numbers with commas. Dates as DD-Mon-YY.
 
@@ -147,7 +152,14 @@ def build_tools(session_key: str):
         try:
             # Use ERP invoice PDF if rows include row_type (aging data)
             has_row_type = "row_type" in _last_rows[0]
-            invoice_row_types = {"invoice", "special_entry", "subtotal", "customer_total", "salesman_total"}
+            invoice_row_types = {
+                "invoice",
+                "special_entry",
+                "subtotal",
+                "customer_header",
+                "customer_total",
+                "salesman_total",
+            }
             is_aging_data = has_row_type and any(
                 str(r.get("row_type", "")) in invoice_row_types
                 for r in _last_rows

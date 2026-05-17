@@ -24,6 +24,7 @@ ROW TYPES (row_type column):
   - 'invoice'        → individual invoice line. line_label = invoice_no
   - 'special_entry'  → advances, credits, sub-group entries. line_label describes them.
   - 'subtotal'       → sub-group totals (DO NOT use for calculations)
+    - 'customer_header' → placeholder row for customers with zero invoices under a salesman
   - 'customer_total' → customer-level totals. line_label = 'Customer Total'
   - 'salesman_total' → salesman-level totals. line_label = 'Salesman Total'
 
@@ -98,20 +99,6 @@ def fuzzy_name_search_receivables(name: str, limit: int = 5) -> list[dict]:
     """
     return execute_sql(sql, {"name": name, "limit": limit})
 
-
-def fuzzy_name_search_payables(name: str, limit: int = 5) -> list[dict]:
-    """Fuzzy supplier name search for payables."""
-    sql = """
-        SELECT DISTINCT supplier_name,
-               ROUND(similarity(lower(supplier_name), lower(:name))::numeric, 2) AS score
-        FROM aging_payables
-        WHERE similarity(lower(supplier_name), lower(:name)) > 0.1
-        ORDER BY score DESC
-        LIMIT :limit
-    """
-    return execute_sql(sql, {"name": name, "limit": limit})
-
-
 def get_all_customer_names() -> list[str]:
     """Return distinct customer names for context injection."""
     sql = """
@@ -153,3 +140,45 @@ def get_receivables_summary() -> dict:
     """
     rows = execute_sql(sql)
     return rows[0] if rows else {}
+
+
+    # ── ADD THESE TO tools/sql.py ──
+
+PAYABLES_SCHEMA = """
+TABLE: aging_payables
+ROW TYPES (row_type column):
+  - 'invoice'        → individual invoice line. line_label = pv_no
+  - 'advance'        → advance payments
+  - 'special_entry'  → other entries
+  - 'supplier_total' → supplier-level totals. line_label = 'Supplier Total'
+  - 'grand_total'    → company-wide total
+
+COLUMNS:
+  id, row_type, pv_no, bill_date (timestamp), bill_no, pv_date (timestamp),
+  credit_days, due_days, total_invoice_amount, remaining_amount, due_amount,
+  days_0_30, over_30_days, balance,
+  supplier_code, supplier_name, section_label, category, line_label,
+  days_1_7, days_8_14, days_15_21, days_21_28
+
+KEY RULES:
+1. ALWAYS filter row_type. Default for invoice queries: row_type = 'invoice'
+2. Name matching: REGEXP_REPLACE(supplier_name,'\\s+',' ','g') ILIKE '%name%'
+3. OVERDUE: due_amount > 0 AND row_type = 'invoice'
+4. COMPLETE AGING: SELECT * FROM aging_payables WHERE supplier_name ILIKE '%name%' ORDER BY id ASC
+5. For invoice listing, select: pv_no, bill_date, bill_no, pv_date, credit_days, due_days,
+   total_invoice_amount, remaining_amount, due_amount, days_0_30, over_30_days, balance, row_type, line_label
+6. NEVER sum without row_type filter.
+7. Dates as DD-Mon-YY. Numbers with commas.
+"""
+
+
+def fuzzy_name_search_payables(name: str, limit: int = 5) -> list[dict]:
+    sql = """
+        SELECT DISTINCT supplier_name,
+               ROUND(similarity(lower(supplier_name), lower(:name))::numeric, 2) AS score
+        FROM aging_payables
+        WHERE similarity(lower(supplier_name), lower(:name)) > 0.1
+        ORDER BY score DESC
+        LIMIT :limit
+    """
+    return execute_sql(sql, {"name": name, "limit": limit})

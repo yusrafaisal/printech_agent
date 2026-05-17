@@ -209,6 +209,14 @@ def load_receivables_report(file_path: str):
         if m:
             current_customer_code = m.group(1).strip()
             current_customer_name = m.group(2).strip()
+            # Insert a zero-invoice placeholder so this customer appears in queries
+            rec = make_record("customer_header", vals, f"{current_customer_code} - {current_customer_name}")
+            rec["customer_code"] = current_customer_code
+            rec["customer_name"] = current_customer_name
+            rec["invoice_amount"] = 0
+            rec["due_amount"] = 0
+            records.append(rec)
+            parsed += 1
             continue
 
         if col0.lower() in ("grand total",):

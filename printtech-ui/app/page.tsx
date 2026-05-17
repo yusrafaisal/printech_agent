@@ -46,9 +46,8 @@ type User = {
 };
 
 type DataStatus = {
-  receivables: string | null;
-  payables: string | null;
-  timestamp: string | null;
+  receivable: string | null;
+  payable: string | null;
 };
 
 
@@ -122,13 +121,15 @@ export default function Home() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [dataStatus, setDataStatus] = useState<DataStatus>({
-    receivables: null,
-    payables: null,
-    timestamp: null,
+    receivable: null,
+    payable: null,
   });
   const [showDataTooltip, setShowDataTooltip] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(false);
-  const [selectedAgent, setSelectedAgent] = useState<string>("receivable");
+  const [selectedAgent, setSelectedAgent] = useState<string>(() => {
+    if (typeof window === "undefined") return "receivable";
+    return localStorage.getItem("selectedAgent") || "receivable";
+  });
   const [selectedTool, setSelectedTool] = useState<"pdf" | "email" | null>(null);
 
   // ── NEW: editing state ──
@@ -184,7 +185,9 @@ export default function Home() {
 
   useEffect(() => {
     if (user?.agents?.length) {
-      setSelectedAgent(user.agents[0]);
+      const saved = localStorage.getItem("selectedAgent");
+      const valid = saved && user.agents.includes(saved);
+      setSelectedAgent(valid ? saved : user.agents[0]);
     }
   }, [user]);
 
@@ -194,9 +197,8 @@ export default function Home() {
         const res = await fetch(`${API}/last-updated`);
         const data = await res.json();
         setDataStatus({
-          receivables: data.receivables || null,
-          payables: data.payables || null,
-          timestamp: data.timestamp || null,
+          receivable: data.receivable || null,
+          payable: data.payable || null,
         });
       } catch { }
     }
@@ -312,7 +314,7 @@ export default function Home() {
         filename: draftEditor.attachment,
       }),
     });
-
+ 
     const updatedDraft = composeEmailDraft({
       to: draftEditor.to,
       cc: draftEditor.cc,
@@ -805,7 +807,7 @@ export default function Home() {
   if (!user) return null;
 
   const atConvLimit = conversations.length >= MAX_CONVERSATIONS;
-  const hasAnyData = dataStatus.receivables || dataStatus.payables;
+  const hasAnyData = dataStatus.receivable || dataStatus.payable;
   const hasReceivableAgent = user?.agents?.includes("receivable");
   const hasPayableAgent = user?.agents?.includes("payable");
   const isLastAssistant = (msgs: Message[]) => msgs.length > 0 && msgs[msgs.length - 1].role === "assistant";
@@ -947,7 +949,14 @@ export default function Home() {
             <div className="relative">
               <select
                 value={selectedAgent}
-                onChange={(e) => setSelectedAgent(e.target.value)}
+                onChange={(e) => {
+                  const newAgent = e.target.value;
+                  if (newAgent !== selectedAgent) {
+                    setSelectedAgent(newAgent);
+                    localStorage.setItem("selectedAgent", newAgent);
+                    newConversation();
+                  }
+                }}
                 className="appearance-none bg-white/8 border border-white/15 rounded-lg px-3 py-1.5 text-xs text-white/80 outline-none cursor-pointer hover:bg-white/12 transition-colors pr-7"
               >
                 {(user?.agents || []).map((agent) => (
@@ -997,7 +1006,7 @@ export default function Home() {
                           <span className="w-1.5 h-1.5 rounded-full bg-blue-400 shrink-0 mt-1" />
                           <div>
                             <p className="text-xs text-white/50 leading-none mb-0.5">Receivables</p>
-                            <p className="text-xs text-white font-medium">{formatTimestamp(dataStatus.receivables)}</p>
+                            <p className="text-xs text-white font-medium">{formatTimestamp(dataStatus.receivable)}</p>
                           </div>
                         </div>
                       )}
@@ -1006,7 +1015,7 @@ export default function Home() {
                           <span className="w-1.5 h-1.5 rounded-full bg-purple-400 shrink-0 mt-1" />
                           <div>
                             <p className="text-xs text-white/50 leading-none mb-0.5">Payables</p>
-                            <p className="text-xs text-white font-medium">{formatTimestamp(dataStatus.payables)}</p>
+                            <p className="text-xs text-white font-medium">{formatTimestamp(dataStatus.payable)}</p>
                           </div>
                         </div>
                       )}

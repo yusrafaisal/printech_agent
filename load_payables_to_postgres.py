@@ -408,8 +408,7 @@ def load_payables_report(file_path: str):
 
     return timestamp
 
-
 # ── Run directly ──
 if __name__ == "__main__":
-    FILE_PATH = "fgl_agingpayable.xls"
+    FILE_PATH = r"Z:\fgl_agingpayable.xls"
     load_payables_report(FILE_PATH)
