@@ -113,8 +113,8 @@ def _get_agent(agent_type: str):
         from agents.payable_agent import run_agent_stream
         return run_agent_stream
     elif agent_type == "sales_tax":
-        # from agents.sales_tax_agent import run_agent_stream
-        return None
+        from agents.sales_tax_agent import run_agent_stream
+        return run_agent_stream
     return None
 
 
@@ -178,6 +178,8 @@ async def chat_stream(req: ChatRequest, current_user: dict = Depends(get_current
             tool_hint = " [User wants a PDF of the results]"
         elif req.selected_tool == "email":
             tool_hint = " [User wants to email the results]"
+        elif req.selected_tool == "find":
+            tool_hint = " [User wants to find and extract sales tax invoice PDFs]"
         history.append(HumanMessage(content=req.message + tool_hint))
 
         try:

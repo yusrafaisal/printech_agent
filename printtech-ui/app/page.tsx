@@ -130,7 +130,7 @@ export default function Home() {
     if (typeof window === "undefined") return "receivable";
     return localStorage.getItem("selectedAgent") || "receivable";
   });
-  const [selectedTool, setSelectedTool] = useState<"pdf" | "email" | null>(null);
+  const [selectedTool, setSelectedTool] = useState<"pdf" | "email" | "find" | null>(null);
 
   // ── NEW: editing state ──
   const [editingMsgIdx, setEditingMsgIdx] = useState<number | null>(null);
@@ -1389,36 +1389,69 @@ export default function Home() {
         {/* Input bar */}
         <div className="p-3 sm:p-4 border-t border-white/10">
           <div className="flex gap-2 sm:gap-3 items-center bg-white/5 border border-white/10 rounded-2xl px-3 sm:px-4 py-2.5 sm:py-3 focus-within:border-white/30 transition-colors">
-            <div className="flex gap-1.5 px-3 pt-2">
-              <button
-                onClick={() => setSelectedTool((prev) => (prev === "pdf" ? null : "pdf"))}
-                className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-xs border transition-all ${
-                  selectedTool === "pdf"
-                    ? "bg-white text-black border-white font-medium"
-                    : "bg-white/5 text-white/50 border-white/10 hover:border-white/25"
-                }`}
-              >
-                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                  <polyline points="14 2 14 8 20 8" />
-                </svg>
-                PDF
-              </button>
-              <button
-                onClick={() => setSelectedTool((prev) => (prev === "email" ? null : "email"))}
-                className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-xs border transition-all ${
-                  selectedTool === "email"
-                    ? "bg-white text-black border-white font-medium"
-                    : "bg-white/5 text-white/50 border-white/10 hover:border-white/25"
-                }`}
-              >
-                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z" />
-                  <polyline points="22,6 12,13 2,6" />
-                </svg>
-                Email
-              </button>
-            </div>
+            {selectedAgent === "sales_tax" ? (
+              <div className="flex gap-1.5 px-3 pt-2">
+                <button
+                  onClick={() => setSelectedTool((prev) => (prev === "find" ? null : "find"))}
+                  className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-xs border transition-all ${
+                    selectedTool === "find"
+                      ? "bg-white text-black border-white font-medium"
+                      : "bg-white/5 text-white/50 border-white/10 hover:border-white/25"
+                  }`}
+                >
+                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <circle cx="11" cy="11" r="8" />
+                    <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                  </svg>
+                  Find Invoices
+                </button>
+                <button
+                  onClick={() => setSelectedTool((prev) => (prev === "email" ? null : "email"))}
+                  className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-xs border transition-all ${
+                    selectedTool === "email"
+                      ? "bg-white text-black border-white font-medium"
+                      : "bg-white/5 text-white/50 border-white/10 hover:border-white/25"
+                  }`}
+                >
+                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z" />
+                    <polyline points="22,6 12,13 2,6" />
+                  </svg>
+                  Email Invoices
+                </button>
+              </div>
+            ) : (
+              <div className="flex gap-1.5 px-3 pt-2">
+                <button
+                  onClick={() => setSelectedTool((prev) => (prev === "pdf" ? null : "pdf"))}
+                  className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-xs border transition-all ${
+                    selectedTool === "pdf"
+                      ? "bg-white text-black border-white font-medium"
+                      : "bg-white/5 text-white/50 border-white/10 hover:border-white/25"
+                  }`}
+                >
+                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                    <polyline points="14 2 14 8 20 8" />
+                  </svg>
+                  Generate PDF
+                </button>
+                <button
+                  onClick={() => setSelectedTool((prev) => (prev === "email" ? null : "email"))}
+                  className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-xs border transition-all ${
+                    selectedTool === "email"
+                      ? "bg-white text-black border-white font-medium"
+                      : "bg-white/5 text-white/50 border-white/10 hover:border-white/25"
+                  }`}
+                >
+                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z" />
+                    <polyline points="22,6 12,13 2,6" />
+                  </svg>
+                  Email
+                </button>
+              </div>
+            )}
             <textarea
               ref={inputRef}
               value={input}
