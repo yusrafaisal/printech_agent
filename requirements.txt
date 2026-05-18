@@ -1,0 +1,17 @@
+fastapi
+uvicorn
+sqlalchemy
+psycopg2-binary
+python-dotenv
+passlib[bcrypt]
+python-jose[cryptography]
+reportlab
+langchain
+langchain-openai
+langgraph
+openai
+pandas
+watchdog
+pdfplumber
+apscheduler
+python-multipart
