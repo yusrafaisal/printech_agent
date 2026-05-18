@@ -954,7 +954,11 @@ export default function Home() {
                   if (newAgent !== selectedAgent) {
                     setSelectedAgent(newAgent);
                     localStorage.setItem("selectedAgent", newAgent);
-                    newConversation();
+                    const currentConv = conversations.find((c) => c.id === activeId);
+                    const hasMessages = !!currentConv && currentConv.messages.length > 0;
+                    if (hasMessages) {
+                      newConversation();
+                    }
                   }
                 }}
                 className="appearance-none bg-white/8 border border-white/15 rounded-lg px-3 py-1.5 text-xs text-white/80 outline-none cursor-pointer hover:bg-white/12 transition-colors pr-7"

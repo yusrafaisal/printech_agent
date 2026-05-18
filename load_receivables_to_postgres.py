@@ -219,7 +219,16 @@ def load_receivables_report(file_path: str):
             parsed += 1
             continue
 
-        if col0.lower() in ("grand total",):
+        if "grand total" in joined_lower:
+            print(f"DEBUG grand total row vals: {vals[:6]}")
+
+        col2_val = vals[2].strip() if len(vals) > 2 else ""
+        col3_val = vals[3].strip() if len(vals) > 3 else ""
+        if (
+            col0.lower() in ("grand total",)
+            or col2_val.lower() in ("grand total",)
+            or col3_val.lower() in ("grand total",)
+        ):
             rec = make_record("grand_total", vals, "Grand Total")
             rec["customer_name"] = "ALL CUSTOMERS"
             rec["customer_code"] = None

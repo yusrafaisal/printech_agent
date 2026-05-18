@@ -70,7 +70,29 @@ KEY RULES:
 
 PAYABLES_SCHEMA = """
 TABLE: aging_payables
-(Schema will be added when payable agent is implemented)
+ROW TYPES (row_type column):
+  - 'invoice'        → individual invoice line. line_label = pv_no
+  - 'advance'        → advance payments
+  - 'special_entry'  → other entries
+  - 'supplier_total' → supplier-level totals. line_label = 'Supplier Total'
+  - 'grand_total'    → company-wide total
+
+COLUMNS:
+  id, row_type, pv_no, bill_date (timestamp), bill_no, pv_date (timestamp),
+  credit_days, due_days, total_invoice_amount, remaining_amount, due_amount,
+  days_0_30, over_30_days, balance,
+  supplier_code, supplier_name, section_label, category, line_label,
+  days_1_7, days_8_14, days_15_21, days_21_28
+
+KEY RULES:
+1. ALWAYS filter row_type. Default for invoice queries: row_type = 'invoice'
+2. Name matching: REGEXP_REPLACE(supplier_name,'\\s+',' ','g') ILIKE '%name%'
+3. OVERDUE: due_amount > 0 AND row_type = 'invoice'
+4. COMPLETE AGING: SELECT * FROM aging_payables WHERE supplier_name ILIKE '%name%' ORDER BY id ASC
+5. For invoice listing, select: pv_no, bill_date, bill_no, pv_date, credit_days, due_days,
+   total_invoice_amount, remaining_amount, due_amount, days_0_30, over_30_days, balance, row_type, line_label
+6. NEVER sum without row_type filter.
+7. Dates as DD-Mon-YY. Numbers with commas.
 """
 
 
@@ -124,52 +146,63 @@ def get_all_salesman_names() -> list[str]:
     return [r["salesman_name"] for r in rows]
 
 
-def get_receivables_summary() -> dict:
-    """Grand total summary for the receivables table."""
+def get_complete_receivables_detail() -> list[dict]:
+  """All rows ordered by id — full aging report."""
+  return execute_sql("SELECT * FROM aging_receivables ORDER BY id ASC")
+
+
+def get_receivables_summary() -> list[dict]:
     sql = """
-        SELECT 
-            SUM(invoice_amount) AS total_invoice_amount,
-            SUM(due_amount) AS total_due_amount,
-            SUM(days_0_30) AS total_0_30,
-            SUM(days_31_60) AS total_31_60,
-            SUM(days_61_90) AS total_61_90,
-            SUM(over_90_days) AS total_over_90,
-            COUNT(*) AS total_invoices
+        SELECT
+            id, row_type,
+            salesman_name, salesman_code,
+            customer_name, customer_code,
+            invoice_amount, due_amount,
+            days_0_30, days_31_60,
+            days_61_90, over_90_days, balance
         FROM aging_receivables
-        WHERE row_type = 'invoice'
+        WHERE row_type IN ('customer_total', 'salesman_total', 'customer_header', 'grand_total')
+        ORDER BY id ASC
     """
-    rows = execute_sql(sql)
-    return rows[0] if rows else {}
+    return execute_sql(sql)
 
 
-    # ── ADD THESE TO tools/sql.py ──
+def get_salesman_summary(salesman_name: str) -> list[dict]:
+    """Customer totals + salesman total for one salesman."""
+    sql = """
+        SELECT
+            id, row_type,
+            salesman_name, salesman_code,
+            customer_name, customer_code,
+            invoice_amount, due_amount,
+            days_0_30, days_31_60,
+            days_61_90, over_90_days, balance
+        FROM aging_receivables
+        WHERE row_type IN ('customer_total', 'salesman_total', 'customer_header')
+          AND REGEXP_REPLACE(salesman_name, '\\s+', ' ', 'g') ILIKE :name
+        ORDER BY id ASC
+    """
+    return execute_sql(sql, {"name": f"%{salesman_name}%"})
 
-PAYABLES_SCHEMA = """
-TABLE: aging_payables
-ROW TYPES (row_type column):
-  - 'invoice'        → individual invoice line. line_label = pv_no
-  - 'advance'        → advance payments
-  - 'special_entry'  → other entries
-  - 'supplier_total' → supplier-level totals. line_label = 'Supplier Total'
-  - 'grand_total'    → company-wide total
 
-COLUMNS:
-  id, row_type, pv_no, bill_date (timestamp), bill_no, pv_date (timestamp),
-  credit_days, due_days, total_invoice_amount, remaining_amount, due_amount,
-  days_0_30, over_30_days, balance,
-  supplier_code, supplier_name, section_label, category, line_label,
-  days_1_7, days_8_14, days_15_21, days_21_28
+def get_complete_payables_detail() -> list[dict]:
+  """All payable rows."""
+  return execute_sql("SELECT * FROM aging_payables ORDER BY id ASC")
 
-KEY RULES:
-1. ALWAYS filter row_type. Default for invoice queries: row_type = 'invoice'
-2. Name matching: REGEXP_REPLACE(supplier_name,'\\s+',' ','g') ILIKE '%name%'
-3. OVERDUE: due_amount > 0 AND row_type = 'invoice'
-4. COMPLETE AGING: SELECT * FROM aging_payables WHERE supplier_name ILIKE '%name%' ORDER BY id ASC
-5. For invoice listing, select: pv_no, bill_date, bill_no, pv_date, credit_days, due_days,
-   total_invoice_amount, remaining_amount, due_amount, days_0_30, over_30_days, balance, row_type, line_label
-6. NEVER sum without row_type filter.
-7. Dates as DD-Mon-YY. Numbers with commas.
-"""
+
+def get_payables_summary() -> list[dict]:
+    """Supplier totals + grand total ordered by id."""
+    sql = """
+        SELECT
+            id, row_type,
+            supplier_name, supplier_code,
+            total_invoice_amount, remaining_amount,
+            due_amount, days_0_30, over_30_days, balance
+        FROM aging_payables
+        WHERE row_type IN ('supplier_total', 'grand_total')
+        ORDER BY id ASC
+    """
+    return execute_sql(sql)
 
 
 def fuzzy_name_search_payables(name: str, limit: int = 5) -> list[dict]:

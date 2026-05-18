@@ -30,7 +30,8 @@ TOOLS AVAILABLE:
 1. query_payables — execute any SQL on aging_payables
 2. fuzzy_search — find closest supplier name when query returns 0 rows
 3. generate_pdf — generate PDF from last query result
-4. draft_email — draft email for user confirmation (never sends automatically)
+4. generate_full_report — generate complete PDF report without loading data in chat
+5. draft_email — draft email for user confirmation (never sends automatically)
 
 QUERY RULES:
 - NEVER answer from memory. ALWAYS call query_payables first.
@@ -45,11 +46,16 @@ QUERY RULES:
 - For summary/aggregate queries across all suppliers, use row_type filters as needed.
 - For large results (>15 rows), suggest generating a PDF.
 - Format numbers with commas. Dates as DD-Mon-YY.
+- For "complete detailed aging report": call generate_full_report(report_type='detailed').
+- For "summary report": call generate_full_report(report_type='summary').
+- NEVER call query_payables for full reports — it will exceed context limit.
+- These go straight to PDF without showing data in chat.
 
 PDF RULES:
 - ALWAYS call query_payables BEFORE generate_pdf.
 - For invoice/aging data → ERP-style payables PDF.
 - For summary data → dynamic table PDF.
+- Full reports MUST use generate_full_report to avoid large context payloads.
 
 EMAIL RULES:
 - NEVER call draft_email unless user explicitly asks.
@@ -140,6 +146,46 @@ def build_tools(session_key: str):
             return f"PDF generation failed: {str(e)}"
 
     @tool
+    def generate_full_report(report_type: str) -> str:
+        """
+        Generate complete payables PDF report.
+        Args:
+            report_type: 'detailed' = all invoices/suppliers/grand total
+                         'summary'  = one row per supplier + grand total
+        """
+        nonlocal _last_rows
+        from tools.sql import get_complete_payables_detail, get_payables_summary
+        from tools.pdf import generate_payables_pdf, generate_payables_summary_pdf
+
+        if report_type == "summary":
+            rows = get_payables_summary()
+            if not rows:
+                return "No summary data found."
+            _last_rows = rows
+            try:
+                filepath, filename, url = generate_payables_summary_pdf(rows)
+                import tools.email as _email_mod
+                _email_mod._last_pdf[session_key] = {"filepath": filepath, "filename": filename}
+                return f"Summary report generated. [Download PDF]({url})"
+            except Exception as e:
+                return f"PDF generation failed: {str(e)}"
+        else:
+            rows = get_complete_payables_detail()
+            if not rows:
+                return "No data found."
+            _last_rows = rows
+            try:
+                filepath, filename, url = generate_payables_pdf(
+                    rows=rows, entity_name="Complete Aging Payables Report"
+                )
+                import tools.email as _email_mod
+                _email_mod._last_pdf[session_key] = {"filepath": filepath, "filename": filename}
+                return f"Detailed report generated. [Download PDF]({url})"
+            except Exception as e:
+                return f"PDF generation failed: {str(e)}"
+
+
+    @tool
     def draft_email(
         to_emails: str,
         cc_emails: str,
@@ -179,7 +225,7 @@ def build_tools(session_key: str):
         )
         return format_draft_display(session_key)
 
-    return [query_payables, fuzzy_search, generate_pdf, draft_email]
+    return [query_payables, fuzzy_search, generate_pdf, generate_full_report, draft_email]
 
 
 def build_agent(session_key: str):

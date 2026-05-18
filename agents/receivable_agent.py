@@ -30,7 +30,8 @@ TOOLS AVAILABLE:
 1. query_receivables — execute any SQL on aging_receivables
 2. fuzzy_search — find closest customer/salesman name match when query returns 0 rows
 3. generate_pdf — generate PDF from last query result
-4. draft_email — draft email for user confirmation (never sends automatically)
+4. generate_full_report — generate complete PDF report without loading data in chat
+5. draft_email — draft email for user confirmation (never sends automatically)
 
 QUERY RULES:
 - NEVER answer data questions from memory. ALWAYS call query_receivables first.
@@ -51,6 +52,11 @@ QUERY RULES:
     AND row_type IN ('customer_header', 'customer_total', 'invoice')
     ORDER BY id ASC
 - For large results (>10 rows), suggest generating a PDF.
+- For "complete detailed aging report": call generate_full_report(report_type='detailed').
+- For "summary report": call generate_full_report(report_type='summary').
+- For "summary report for salesman [name]": call generate_full_report(report_type='salesman_summary', salesman_name='<name>').
+- NEVER call query_receivables for full reports — it will exceed context limit.
+- These go straight to PDF without showing data in chat.
 - Format numbers with commas. Dates as DD-Mon-YY.
 
 PDF RULES:
@@ -59,6 +65,7 @@ PDF RULES:
 - PDF works for ANY query result: invoices, customer totals, salesman totals, mixed data.
 - For invoice data → ERP-style PDF with full aging columns.
 - For summary/total data → dynamic table PDF with auto-detected columns.
+- Full reports MUST use generate_full_report to avoid large context payloads.
 
 EMAIL RULES:
 - NEVER call draft_email unless user explicitly asks to email something.
@@ -185,6 +192,64 @@ def build_tools(session_key: str):
             return f"PDF generation failed: {str(e)}"
 
     @tool
+    def generate_full_report(report_type: str, salesman_name: str = "") -> str:
+        """
+        Generate complete receivables PDF report.
+        Args:
+            report_type: 'detailed'         = all invoices/salesmen/customers
+                         'summary'          = all salesmen customer totals summary
+                         'salesman_summary' = summary for one specific salesman (requires salesman_name)
+        salesman_name: required when report_type is 'salesman_summary'
+        NEVER loads data into LLM context — goes straight to PDF.
+        """
+        nonlocal _last_rows
+        from tools.sql import get_complete_receivables_detail, get_receivables_summary, get_salesman_summary
+        from tools.pdf import generate_receivables_pdf, generate_receivables_summary_pdf
+
+        if report_type == "salesman_summary":
+            if not salesman_name:
+                return "Please provide salesman_name for salesman_summary report."
+            rows = get_salesman_summary(salesman_name)
+            if not rows:
+                return f"No data found for salesman: {salesman_name}. Try fuzzy_search."
+            _last_rows = rows
+            try:
+                filepath, filename, url = generate_receivables_summary_pdf(rows)
+                import tools.email as _email_mod
+                _email_mod._last_pdf[session_key] = {"filepath": filepath, "filename": filename}
+                return f"Summary report for {salesman_name} generated. [Download PDF]({url})"
+            except Exception as e:
+                return f"PDF generation failed: {str(e)}"
+
+        elif report_type == "summary":
+            rows = get_receivables_summary()
+            if not rows:
+                return "No summary data found."
+            _last_rows = rows
+            try:
+                filepath, filename, url = generate_receivables_summary_pdf(rows)
+                import tools.email as _email_mod
+                _email_mod._last_pdf[session_key] = {"filepath": filepath, "filename": filename}
+                return f"Summary report generated. [Download PDF]({url})"
+            except Exception as e:
+                return f"PDF generation failed: {str(e)}"
+        else:
+            # detailed
+            rows = get_complete_receivables_detail()
+            if not rows:
+                return "No data found."
+            _last_rows = rows
+            try:
+                filepath, filename, url = generate_receivables_pdf(
+                    rows=rows, entity_name="Complete Aging Receivables Report"
+                )
+                import tools.email as _email_mod
+                _email_mod._last_pdf[session_key] = {"filepath": filepath, "filename": filename}
+                return f"Detailed report generated. [Download PDF]({url})"
+            except Exception as e:
+                return f"PDF generation failed: {str(e)}"
+
+    @tool
     def draft_email(
         to_emails: str,
         cc_emails: str,
@@ -229,7 +294,7 @@ def build_tools(session_key: str):
         )
         return format_draft_display(session_key)
 
-    return [query_receivables, fuzzy_search, generate_pdf, draft_email]
+    return [query_receivables, fuzzy_search, generate_pdf, generate_full_report, draft_email]
 
 
 def build_agent(session_key: str):
