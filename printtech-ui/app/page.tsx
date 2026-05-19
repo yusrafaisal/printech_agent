@@ -5,7 +5,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { composeEmailDraft, extractEmails, isEmailDraft, parseAttachmentLabel, parseEmailDraft } from "./draft-utils";
 
-const LAN_API = "https://192.168.40.31";
+const LAN_API = "http://192.168.40.31:8000";
 const DEFAULT_LOCAL_API = "http://localhost:8000";
 
 function getApiBaseUrl() {
