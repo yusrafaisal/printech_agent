@@ -15,6 +15,7 @@ import shutil
 from datetime import datetime
 from load_receivables_to_postgres import load_receivables_report
 from load_payables_to_postgres import load_payables_report
+from tools.pdf import cleanup_pdf_folder
 from watchdog.observers.polling import PollingObserver
 from watchdog.events import FileSystemEventHandler
 import subprocess
@@ -93,8 +94,16 @@ if __name__ == "__main__":
 
     print("Watcher active. Listening for file changes...\n")
 
+    cleanup_interval_s = 24 * 60 * 60
+    last_cleanup_at = time.monotonic()
+    cleanup_pdf_folder()
+
     try:
         while True:
+            now = time.monotonic()
+            if now - last_cleanup_at >= cleanup_interval_s:
+                cleanup_pdf_folder()
+                last_cleanup_at = now
             time.sleep(1)
     except KeyboardInterrupt:
         print("\nStopping watcher...")
