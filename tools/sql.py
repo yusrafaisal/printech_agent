@@ -87,12 +87,16 @@ COLUMNS:
 KEY RULES:
 1. ALWAYS filter row_type. Default for invoice queries: row_type = 'invoice'
 2. Name matching: REGEXP_REPLACE(supplier_name,'\\s+',' ','g') ILIKE '%name%'
-3. OVERDUE: due_amount > 0 AND row_type = 'invoice'
-4. COMPLETE AGING: SELECT * FROM aging_payables WHERE supplier_name ILIKE '%name%' ORDER BY id ASC
-5. For invoice listing, select: pv_no, bill_date, bill_no, pv_date, credit_days, due_days,
+3. PLANT/DEPARTMENT filter via pv_no suffix:
+   - PT-1 → pv_no LIKE '%-1'
+   - PT-2 → pv_no LIKE '%-2'
+   - PT-3 → pv_no LIKE '%-3'
+4. OVERDUE: due_amount > 0 AND row_type = 'invoice'
+5. COMPLETE AGING: SELECT * FROM aging_payables WHERE supplier_name ILIKE '%name%' ORDER BY id ASC
+6. For invoice listing, select: pv_no, bill_date, bill_no, pv_date, credit_days, due_days,
    total_invoice_amount, remaining_amount, due_amount, days_0_30, over_30_days, balance, row_type, line_label
-6. NEVER sum without row_type filter.
-7. Dates as DD-Mon-YY. Numbers with commas.
+7. NEVER sum without row_type filter.
+8. Dates as DD-Mon-YY. Numbers with commas.
 """
 
 
