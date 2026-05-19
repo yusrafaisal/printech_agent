@@ -189,6 +189,21 @@ def get_salesman_summary(salesman_name: str) -> list[dict]:
     return execute_sql(sql, {"name": f"%{salesman_name}%"})
 
 
+def get_salesman_detailed_aging(salesman_name: str) -> list[dict]:
+    """All aging rows for one salesman, including invoices and totals."""
+    sql = """
+        SELECT *
+        FROM aging_receivables
+        WHERE REGEXP_REPLACE(salesman_name, '\\s+', ' ', 'g') ILIKE :name
+          AND row_type IN (
+            'customer_header', 'customer_total', 'invoice',
+            'special_entry', 'subtotal', 'salesman_total'
+          )
+        ORDER BY id ASC
+    """
+    return execute_sql(sql, {"name": f"%{salesman_name}%"})
+
+
 def get_complete_payables_detail() -> list[dict]:
   """All payable rows."""
   return execute_sql("SELECT * FROM aging_payables ORDER BY id ASC")

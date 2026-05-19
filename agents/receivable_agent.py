@@ -46,13 +46,16 @@ QUERY RULES:
     over_90_days, balance, row_type, section_label, line_label
     Never add customer_name or salesman_name to invoice SELECT queries.
 - SALESMAN queries: filter by salesman_name, not customer_name
+- For "complete detailed aging of salesman <name>" (or "with invoices"):
+        call generate_full_report(report_type='salesman_detailed', salesman_name='<name>').
 - To show all customers under a salesman including zero-invoice ones:
     SELECT * FROM aging_receivables 
     WHERE REGEXP_REPLACE(salesman_name,'\\s+',' ','g') ILIKE '%name%'
     AND row_type IN ('customer_header', 'customer_total', 'invoice')
     ORDER BY id ASC
 - For large results (>10 rows), suggest generating a PDF.
-- For "complete detailed aging report": call generate_full_report(report_type='detailed').
+- For "complete detailed aging report" with no salesman/customer name specified:
+    call generate_full_report(report_type='detailed').
 - For "summary report": call generate_full_report(report_type='summary').
 - For "summary report for salesman [name]": call generate_full_report(report_type='salesman_summary', salesman_name='<name>').
 - NEVER call query_receivables for full reports — it will exceed context limit.
@@ -203,7 +206,12 @@ def build_tools(session_key: str):
         NEVER loads data into LLM context — goes straight to PDF.
         """
         nonlocal _last_rows
-        from tools.sql import get_complete_receivables_detail, get_receivables_summary, get_salesman_summary
+        from tools.sql import (
+            get_complete_receivables_detail,
+            get_receivables_summary,
+            get_salesman_summary,
+            get_salesman_detailed_aging,
+        )
         from tools.pdf import generate_receivables_pdf, generate_receivables_summary_pdf
 
         if report_type == "salesman_summary":
@@ -218,6 +226,23 @@ def build_tools(session_key: str):
                 import tools.email as _email_mod
                 _email_mod._last_pdf[session_key] = {"filepath": filepath, "filename": filename}
                 return f"Summary report for {salesman_name} generated. [Download PDF]({url})"
+            except Exception as e:
+                return f"PDF generation failed: {str(e)}"
+
+        elif report_type == "salesman_detailed":
+            if not salesman_name:
+                return "Please provide salesman_name for salesman_detailed report."
+            rows = get_salesman_detailed_aging(salesman_name)
+            if not rows:
+                return f"No data found for salesman: {salesman_name}. Try fuzzy_search."
+            _last_rows = rows
+            try:
+                filepath, filename, url = generate_receivables_pdf(
+                    rows=rows, entity_name=salesman_name
+                )
+                import tools.email as _email_mod
+                _email_mod._last_pdf[session_key] = {"filepath": filepath, "filename": filename}
+                return f"Detailed report for {salesman_name} generated. [Download PDF]({url})"
             except Exception as e:
                 return f"PDF generation failed: {str(e)}"
 

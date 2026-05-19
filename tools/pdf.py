@@ -67,66 +67,94 @@ def _styles():
     base = getSampleStyleSheet()
     return {
         "company": ParagraphStyle("company", parent=base["Normal"],
-            fontSize=11, fontName="Helvetica-Bold", textColor=BLACK),
+            fontSize=14, fontName="Helvetica-Bold",
+            textColor=colors.HexColor("#1a3c8f")),
         "subtitle": ParagraphStyle("subtitle", parent=base["Normal"],
-            fontSize=9, fontName="Helvetica", textColor=BLACK),
+            fontSize=9, fontName="Helvetica-Bold", textColor=BLACK),
+        "ason": ParagraphStyle("ason", parent=base["Normal"],
+            fontSize=8, fontName="Helvetica", textColor=BLACK),
         "center": ParagraphStyle("center", parent=base["Normal"],
             fontSize=9, fontName="Helvetica", alignment=TA_CENTER, textColor=BLACK),
         "right": ParagraphStyle("right", parent=base["Normal"],
-            fontSize=9, fontName="Helvetica", alignment=TA_RIGHT, textColor=BLACK),
+            fontSize=8, fontName="Helvetica", alignment=TA_RIGHT, textColor=BLACK),
         "footer": ParagraphStyle("footer", parent=base["Normal"],
-            fontSize=7, fontName="Helvetica", alignment=TA_CENTER,
+            fontSize=7, fontName="Helvetica", alignment=TA_LEFT,
             textColor=colors.HexColor("#555555")),
         "entity": ParagraphStyle("entity", parent=base["Normal"],
             fontSize=8, fontName="Helvetica-Bold", textColor=GREEN),
         "title": ParagraphStyle("title", parent=base["Normal"],
             fontSize=10, fontName="Helvetica-Bold", alignment=TA_CENTER, textColor=BLACK),
+        "salesman_hdr": ParagraphStyle("salesman_hdr", parent=base["Normal"],
+            fontSize=9, fontName="Helvetica-Bold", textColor=GREEN),
+        "customer_hdr": ParagraphStyle("customer_hdr", parent=base["Normal"],
+            fontSize=8, fontName="Helvetica-Bold", textColor=BLACK),
+        "section_red": ParagraphStyle("section_red", parent=base["Normal"],
+            fontSize=8, fontName="Helvetica-Bold",
+            textColor=colors.HexColor("#cc0000")),
     }
 
 
-def _build_header(styles, as_on: str, subtitle: str = "AGING RECEIVABLES") -> list:
+def _build_header(
+    styles,
+    as_on: str,
+    subtitle: str = "AGING RECEIVABLES",
+    detail_label: str = "Detailed",
+) -> list:
     now = datetime.now()
     elements = []
     top = Table([[
-        Paragraph("PRINTECH PACKAGES (Pvt.) Ltd. - (Cons.)", styles["company"]),
-        Paragraph(now.strftime("%A, %d %B %Y"), styles["right"]),
-    ]], colWidths=["*", 60*mm])
+        Paragraph("PRINTECH PACKAGES (Pvt.) Ltd.  - (Cons.)", styles["company"]),
+        Table([
+            [Paragraph(now.strftime("%A, %d %B %Y"), styles["right"])],
+            [Paragraph(detail_label, styles["right"])],
+        ], colWidths=["*"]),
+    ]], colWidths=["*", 55*mm])
     top.setStyle(TableStyle([
         ("VALIGN", (0,0), (-1,-1), "TOP"),
         ("TOPPADDING", (0,0), (-1,-1), 0),
         ("BOTTOMPADDING", (0,0), (-1,-1), 0),
     ]))
     elements.append(top)
+    elements.append(Paragraph(subtitle, styles["subtitle"]))
     elements.append(Spacer(1, 1*mm))
-    elements.append(Paragraph(subtitle, styles["center"]))
-    elements.append(Spacer(1, 1*mm))
-    meta = Table([[
-        Paragraph(f"As On {as_on}", styles["subtitle"]),
-        Paragraph("Detailed", styles["center"]),
-        Paragraph("All", styles["right"]),
-    ]], colWidths=["*", "*", 30*mm])
-    meta.setStyle(TableStyle([
+
+    ason_row = Table([[
+        Paragraph(f"As On {as_on}", styles["ason"]),
+        Paragraph("<u>All</u>", styles["right"]),
+    ]], colWidths=["*", 20*mm])
+    ason_row.setStyle(TableStyle([
         ("TOPPADDING", (0,0), (-1,-1), 0),
         ("BOTTOMPADDING", (0,0), (-1,-1), 0),
     ]))
-    elements.append(meta)
-    elements.append(Spacer(1, 2*mm))
+    elements.append(ason_row)
+    elements.append(Spacer(1, 3*mm))
     return elements
 
 
 def _build_footer(styles, record_count: int) -> list:
     now = datetime.now()
-    return [
-        Spacer(1, 2*mm),
+    footer_table = Table([[
         Paragraph(
             f"System : Financial &nbsp;|&nbsp; User : Administrator &nbsp;|&nbsp; "
-            f"Printed Dat {now.strftime('%d-%m-%Y')} &nbsp;|&nbsp; "
-            f"Printed Time {now.strftime('%I:%M:%S%p')} &nbsp;|&nbsp; "
-            f"Total Records: {record_count} &nbsp;|&nbsp; "
-            f"Powered By : www.intellects-solutions.com",
-            styles["footer"]
+            f"Printed Dat {now.strftime('%d-%m-%Y')} &nbsp; Printed Time {now.strftime('%I:%M:%S%p')} "
+            f"&nbsp;|&nbsp; Powered By : www.intellects-solutions.com",
+            styles["footer"],
         ),
-    ]
+        Paragraph(
+            str(record_count),
+            ParagraphStyle(
+                "pgnum", parent=getSampleStyleSheet()["Normal"],
+                fontSize=7, fontName="Helvetica", alignment=TA_RIGHT,
+                textColor=colors.HexColor("#555555"),
+            ),
+        ),
+    ]], colWidths=["*", 15*mm])
+    footer_table.setStyle(TableStyle([
+        ("TOPPADDING",    (0,0), (-1,-1), 0),
+        ("BOTTOMPADDING", (0,0), (-1,-1), 0),
+        ("VALIGN",        (0,0), (-1,-1), "BOTTOM"),
+    ]))
+    return [Spacer(1, 2*mm), footer_table]
 
 
 def _make_url(filename: str) -> str:
@@ -160,10 +188,10 @@ def _invoice_col_header():
         ("FONTSIZE",      (0,0), (-1,-1), 7),
         ("ALIGN",         (0,0), (-1,-1), "CENTER"),
         ("VALIGN",        (0,0), (-1,-1), "MIDDLE"),
-        ("BACKGROUND",    (0,0), (-1,-1), LIGHT_GRAY),
-        ("GRID",          (0,0), (-1,-1), 0.4, MID_GRAY),
-        ("TOPPADDING",    (0,0), (-1,-1), 3),
-        ("BOTTOMPADDING", (0,0), (-1,-1), 3),
+        ("BACKGROUND",    (0,0), (-1,-1), WHITE),
+        ("BOX",           (0,0), (-1,-1), 0.5, BLACK),
+        ("TOPPADDING",    (0,0), (-1,-1), 4),
+        ("BOTTOMPADDING", (0,0), (-1,-1), 4),
         ("TEXTCOLOR",     (6,0), (6,0), RED),
     ]))
     return t
@@ -188,28 +216,39 @@ def _invoice_cells(row: dict) -> list:
 
 
 def _total_cells(row: dict, label: str) -> list:
+    def fmt_total(val):
+        if val is None:
+            return "-"
+        try:
+            f = float(val)
+            return "-" if f == 0 else f"{f:,.0f}"
+        except Exception:
+            return str(val)
+
     return [
         label, "", "", "", "",
-        _fmt_amt(row.get("invoice_amount")),
-        _fmt_amt(row.get("due_amount")),
-        _fmt_amt(row.get("days_0_30")),
-        _fmt_amt(row.get("days_31_60")),
-        _fmt_amt(row.get("days_61_90")),
-        _fmt_amt(row.get("over_90_days")),
-        _fmt_amt(row.get("balance")),
+        fmt_total(row.get("invoice_amount")),
+        fmt_total(row.get("due_amount")),
+        fmt_total(row.get("days_0_30")),
+        fmt_total(row.get("days_31_60")),
+        fmt_total(row.get("days_61_90")),
+        fmt_total(row.get("over_90_days")),
+        fmt_total(row.get("balance")),
     ]
 
 
 def _build_invoice_data_table(
     table_data, bold_rows, red_due_rows,
+    subtotal_rows=None,
     customer_name_rows=None,
     salesman_header_rows=None,
     salesman_total_rows=None,
+    customer_total_rows=None,
     grand_total_rows=None,
 ):
-    customer_name_rows  = customer_name_rows  or []
-    salesman_header_rows = salesman_header_rows or []
+    subtotal_rows       = subtotal_rows        or []
     salesman_total_rows = salesman_total_rows  or []
+    customer_total_rows = customer_total_rows  or []
     grand_total_rows    = grand_total_rows     or []
 
     t = Table(table_data, colWidths=INVOICE_COL_WIDTHS)
@@ -228,51 +267,44 @@ def _build_invoice_data_table(
     for col in range(0, 5):
         cmds.append(("ALIGN", (col, 0), (col, -1), "LEFT"))
 
-    # Bold rows (totals etc)
-    for r in bold_rows:
-        cmds.append(("FONTNAME",   (0, r), (-1, r), "Helvetica-Bold"))
-        cmds.append(("BACKGROUND", (0, r), (-1, r), LIGHT_GRAY))
-
     # Red due amount
     for r in red_due_rows:
         cmds.append(("TEXTCOLOR",  (6, r), (6, r), RED))
 
-    # Customer name header rows — green text, spanned, indented
-    for r in customer_name_rows:
+    # Subtotal rows (section Total)
+    for r in subtotal_rows:
         cmds += [
-            ("TEXTCOLOR",     (0, r), (-1, r), GREEN),
             ("FONTNAME",      (0, r), (-1, r), "Helvetica-Bold"),
-            ("SPAN",          (0, r), (-1, r)),
-            ("TOPPADDING",    (0, r), (-1, r), 4),
-            ("BOTTOMPADDING", (0, r), (-1, r), 4),
+            ("TEXTCOLOR",     (0, r), (0, r),  RED),
+            ("BOX",           (0, r), (-1, r), 0.5, colors.HexColor("#999999")),
             ("BACKGROUND",    (0, r), (-1, r), WHITE),
         ]
 
-    # Salesman header rows — darker green bg, bold, spanned
-    for r in salesman_header_rows:
+    # Customer total rows — boxed, black bold
+    for r in customer_total_rows:
         cmds += [
-            ("TEXTCOLOR",     (0, r), (-1, r), GREEN),
             ("FONTNAME",      (0, r), (-1, r), "Helvetica-Bold"),
-            ("BACKGROUND",    (0, r), (-1, r), SALESMAN_BG),
-            ("SPAN",          (0, r), (-1, r)),
-            ("TOPPADDING",    (0, r), (-1, r), 5),
-            ("BOTTOMPADDING", (0, r), (-1, r), 5),
-            ("FONTSIZE",      (0, r), (-1, r), 8),
+            ("TEXTCOLOR",     (0, r), (-1, r), BLACK),
+            ("BOX",           (0, r), (-1, r), 0.5, colors.HexColor("#999999")),
+            ("BACKGROUND",    (0, r), (-1, r), WHITE),
         ]
 
-    # Salesman total rows — light green bg, bold, green text
+    # Salesman total rows — boxed, green text
     for r in salesman_total_rows:
         cmds += [
-            ("TEXTCOLOR",     (0, r), (-1, r), GREEN),
             ("FONTNAME",      (0, r), (-1, r), "Helvetica-Bold"),
-            ("BACKGROUND",    (0, r), (-1, r), GREEN_LIGHT),
+            ("TEXTCOLOR",     (0, r), (-1, r), GREEN),
+            ("BOX",           (0, r), (-1, r), 0.5, colors.HexColor("#999999")),
+            ("BACKGROUND",    (0, r), (-1, r), WHITE),
         ]
 
-    # Grand total rows — blue-ish bg, bold
+    # Grand total rows — boxed, black bold
     for r in grand_total_rows:
         cmds += [
             ("FONTNAME",      (0, r), (-1, r), "Helvetica-Bold"),
-            ("BACKGROUND",    (0, r), (-1, r), BLUE_LIGHT),
+            ("TEXTCOLOR",     (0, r), (-1, r), BLACK),
+            ("BOX",           (0, r), (-1, r), 0.8, BLACK),
+            ("BACKGROUND",    (0, r), (-1, r), WHITE),
             ("FONTSIZE",      (0, r), (-1, r), 8),
         ]
 
@@ -297,20 +329,27 @@ def generate_receivables_pdf(
         elements.append(Paragraph(entity_name.upper(), styles["entity"]))
         elements.append(Spacer(1, 1*mm))
 
-    elements.append(_invoice_col_header())
-
-    table_data           = []
+    table_data           = [INVOICE_HEADERS]
     bold_rows            = []
     red_due_rows         = []
-    customer_name_rows   = []
-    salesman_header_rows = []
+    subtotal_rows        = []
+    customer_total_rows  = []
     salesman_total_rows  = []
     grand_total_rows     = []
+    salesman_label_rows  = []
+    customer_label_rows  = []
+    section_label_rows   = []
     invoice_count        = 0
 
-    current_salesman  = None
-    current_customer  = None
-    current_section   = None
+    current_salesman = None
+    current_customer = None
+    current_section  = None
+
+    def _add_label_row(text, style_name, underline=False):
+        label = f"<u>{text}</u>" if underline else text
+        row_idx = len(table_data)
+        table_data.append([Paragraph(label, styles[style_name])] + [""] * 11)
+        return row_idx
 
     for row in rows:
         rt    = str(row.get("row_type", ""))
@@ -320,7 +359,7 @@ def generate_receivables_pdf(
         sname = row.get("salesman_name") or ""
         scode = row.get("salesman_code") or ""
 
-        # ── Salesman header: inject when salesman changes ──
+        # Salesman header
         if sname and sname != current_salesman and rt in (
             "invoice", "special_entry", "subtotal",
             "customer_header", "customer_total", "salesman_total"
@@ -328,34 +367,29 @@ def generate_receivables_pdf(
             current_salesman = sname
             current_customer = None
             current_section  = None
-            heading = f"{scode}    {sname}" if scode else sname
-            idx = len(table_data)
-            table_data.append([heading] + [""] * 11)
-            salesman_header_rows.append(idx)
+            heading = f"{scode}      {sname}" if scode else sname
+            row_idx = _add_label_row(heading, "salesman_hdr", underline=True)
+            salesman_label_rows.append(row_idx)
 
-        # ── Customer name heading ──
+        # Customer header
         if rt == "customer_header":
             if cname and cname != current_customer:
                 current_customer = cname
                 current_section  = None
-                idx = len(table_data)
-                table_data.append([cname.upper()] + [""] * 11)
-                customer_name_rows.append(idx)
-            continue  # customer_header has no amounts — skip rest
+                row_idx = _add_label_row(cname.upper(), "customer_hdr")
+                customer_label_rows.append(row_idx)
+            continue
 
         if rt == "invoice":
-            # inject customer heading if changed
             if cname and cname != current_customer:
                 current_customer = cname
                 current_section  = None
-                idx = len(table_data)
-                table_data.append([cname.upper()] + [""] * 11)
-                customer_name_rows.append(idx)
-            # section sub-heading
+                row_idx = _add_label_row(cname.upper(), "customer_hdr")
+                customer_label_rows.append(row_idx)
             if sl and sl != current_section:
                 current_section = sl
-                table_data.append([sl] + [""] * 11)
-                bold_rows.append(len(table_data) - 1)
+                row_idx = _add_label_row(sl, "section_red", underline=True)
+                section_label_rows.append(row_idx)
             cells = _invoice_cells(row)
             due = row.get("due_amount")
             if due:
@@ -372,6 +406,7 @@ def generate_receivables_pdf(
             if "total" in label.lower():
                 cells = _total_cells(row, label)
                 bold_rows.append(len(table_data))
+                subtotal_rows.append(len(table_data))
             else:
                 cells = _invoice_cells(row)
                 cells[0] = label
@@ -379,12 +414,16 @@ def generate_receivables_pdf(
 
         elif rt == "subtotal":
             cells = _total_cells(row, "Total")
-            bold_rows.append(len(table_data))
+            idx = len(table_data)
+            bold_rows.append(idx)
+            subtotal_rows.append(idx)
             table_data.append(cells)
 
         elif rt == "customer_total":
             cells = _total_cells(row, "Customer Total")
-            bold_rows.append(len(table_data))
+            idx = len(table_data)
+            bold_rows.append(idx)
+            customer_total_rows.append(idx)
             table_data.append(cells)
             current_customer = None
 
@@ -404,13 +443,97 @@ def generate_receivables_pdf(
             table_data.append(cells)
 
     if table_data:
-        elements.append(_build_invoice_data_table(
-            table_data, bold_rows, red_due_rows,
-            customer_name_rows,
-            salesman_header_rows,
-            salesman_total_rows,
-            grand_total_rows,
-        ))
+        t = Table(table_data, colWidths=INVOICE_COL_WIDTHS, repeatRows=1)
+        cmds = [
+            ("FONTNAME",      (0,0), (-1,0), "Helvetica-Bold"),
+            ("FONTSIZE",      (0,0), (-1,0), 7),
+            ("ALIGN",         (0,0), (-1,0), "CENTER"),
+            ("VALIGN",        (0,0), (-1,0), "MIDDLE"),
+            ("BACKGROUND",    (0,0), (-1,0), WHITE),
+            ("BOX",           (0,0), (-1,0), 0.5, BLACK),
+            ("TOPPADDING",    (0,0), (-1,0), 4),
+            ("BOTTOMPADDING", (0,0), (-1,0), 4),
+            ("TEXTCOLOR",     (6,0), (6,0), RED),
+            ("FONTNAME",      (0,1), (-1,-1), "Helvetica"),
+            ("FONTSIZE",      (0,1), (-1,-1), 7),
+            ("VALIGN",        (0,1), (-1,-1), "MIDDLE"),
+            ("TOPPADDING",    (0,1), (-1,-1), 2),
+            ("BOTTOMPADDING", (0,1), (-1,-1), 2),
+            ("LEFTPADDING",   (0,0), (-1,-1), 3),
+            ("RIGHTPADDING",  (0,0), (-1,-1), 3),
+            ("LINEBELOW",     (0,1), (-1,-1), 0.3, MID_GRAY),
+        ]
+        for col in INVOICE_NUM_COLS:
+            cmds.append(("ALIGN", (col, 1), (col, -1), "RIGHT"))
+        for col in range(0, 5):
+            cmds.append(("ALIGN", (col, 1), (col, -1), "LEFT"))
+
+        for r in red_due_rows:
+            cmds.append(("TEXTCOLOR", (6, r), (6, r), RED))
+
+        for r in subtotal_rows:
+            cmds += [
+                ("FONTNAME",   (0, r), (-1, r), "Helvetica-Bold"),
+                ("TEXTCOLOR",  (0, r), (0, r),  RED),
+                ("BOX",        (0, r), (-1, r), 0.5, colors.HexColor("#999999")),
+                ("BACKGROUND", (0, r), (-1, r), WHITE),
+                ("LINEBELOW",  (0, r), (-1, r), 0, WHITE),
+            ]
+
+        for r in customer_total_rows:
+            cmds += [
+                ("FONTNAME",   (0, r), (-1, r), "Helvetica-Bold"),
+                ("TEXTCOLOR",  (0, r), (-1, r), BLACK),
+                ("BOX",        (0, r), (-1, r), 0.5, colors.HexColor("#999999")),
+                ("BACKGROUND", (0, r), (-1, r), WHITE),
+                ("LINEBELOW",  (0, r), (-1, r), 0, WHITE),
+            ]
+
+        for r in salesman_total_rows:
+            cmds += [
+                ("FONTNAME",   (0, r), (-1, r), "Helvetica-Bold"),
+                ("TEXTCOLOR",  (0, r), (-1, r), GREEN),
+                ("BOX",        (0, r), (-1, r), 0.5, colors.HexColor("#999999")),
+                ("BACKGROUND", (0, r), (-1, r), WHITE),
+                ("LINEBELOW",  (0, r), (-1, r), 0, WHITE),
+            ]
+
+        for r in grand_total_rows:
+            cmds += [
+                ("FONTNAME",   (0, r), (-1, r), "Helvetica-Bold"),
+                ("TEXTCOLOR",  (0, r), (-1, r), BLACK),
+                ("BOX",        (0, r), (-1, r), 0.8, BLACK),
+                ("BACKGROUND", (0, r), (-1, r), WHITE),
+                ("FONTSIZE",   (0, r), (-1, r), 8),
+                ("LINEBELOW",  (0, r), (-1, r), 0, WHITE),
+            ]
+
+        for r in salesman_label_rows:
+            cmds += [
+                ("SPAN",       (0, r), (-1, r)),
+                ("TOPPADDING", (0, r), (-1, r), 5),
+                ("BOTTOMPADDING", (0, r), (-1, r), 3),
+                ("LINEBELOW",  (0, r), (-1, r), 0, WHITE),
+            ]
+
+        for r in customer_label_rows:
+            cmds += [
+                ("SPAN",       (0, r), (-1, r)),
+                ("TOPPADDING", (0, r), (-1, r), 3),
+                ("BOTTOMPADDING", (0, r), (-1, r), 2),
+                ("LINEBELOW",  (0, r), (-1, r), 0, WHITE),
+            ]
+
+        for r in section_label_rows:
+            cmds += [
+                ("SPAN",       (0, r), (-1, r)),
+                ("TOPPADDING", (0, r), (-1, r), 2),
+                ("BOTTOMPADDING", (0, r), (-1, r), 2),
+                ("LINEBELOW",  (0, r), (-1, r), 0, WHITE),
+            ]
+
+        t.setStyle(TableStyle(cmds))
+        elements.append(t)
 
     elements += _build_footer(styles, invoice_count)
     doc.build(elements)
@@ -419,50 +542,52 @@ def generate_receivables_pdf(
 
 # ── RECEIVABLES SUMMARY PDF ──
 
-SUMMARY_REC_COL_WIDTHS = [50*mm, 50*mm, 25*mm, 25*mm, 25*mm, 25*mm, 25*mm, 27*mm]
+SUMMARY_REC_COL_WIDTHS = [45*mm, 55*mm, 28*mm, 28*mm, 22*mm, 22*mm, 22*mm, 24*mm, 26*mm]
 SUMMARY_REC_HEADERS = [
-    "Salesman", "Customer", "Invoice\nAmount", "Due\nAmount",
+    "Salesman", "Customer",
+    "Invoice\nAmount", "Due\nAmount",
     "0-30\nDays", "31-60\nDays", "61-90\nDays", "Over 90\nDays", "Balance"
 ]
-SUMMARY_REC_COL_WIDTHS = [45*mm, 55*mm, 24*mm, 24*mm, 20*mm, 20*mm, 20*mm, 22*mm, 24*mm]
 SUMMARY_REC_NUM_COLS = list(range(2, 9))
 
 
 def generate_receivables_summary_pdf(rows: list) -> tuple[str, str, str]:
-    """
-    Summary PDF: salesman grouping with customer total rows and salesman total rows.
-    Expects rows from get_receivables_summary() which returns
-    row_type IN ('customer_total', 'salesman_total', 'customer_header').
-    """
     filename = f"receivables_summary_{str(uuid.uuid4())[:8]}.pdf"
     doc, filepath = _new_doc(filename)
     styles = _styles()
     now = datetime.now()
-    elements = _build_header(styles, as_on=now.strftime("%d/%m/%Y"))
+    elements = _build_header(
+        styles,
+        as_on=now.strftime("%d/%m/%Y"),
+        detail_label="Summary",
+    )
     elements.append(Paragraph("RECEIVABLES SUMMARY REPORT", styles["entity"]))
     elements.append(Spacer(1, 2*mm))
 
-    # Column header
-    hdr = Table([SUMMARY_REC_HEADERS], colWidths=SUMMARY_REC_COL_WIDTHS, repeatRows=1)
-    hdr.setStyle(TableStyle([
-        ("FONTNAME",      (0,0), (-1,-1), "Helvetica-Bold"),
-        ("FONTSIZE",      (0,0), (-1,-1), 7),
-        ("ALIGN",         (0,0), (-1,-1), "CENTER"),
-        ("VALIGN",        (0,0), (-1,-1), "MIDDLE"),
-        ("BACKGROUND",    (0,0), (-1,-1), LIGHT_GRAY),
-        ("GRID",          (0,0), (-1,-1), 0.4, MID_GRAY),
-        ("TOPPADDING",    (0,0), (-1,-1), 3),
-        ("BOTTOMPADDING", (0,0), (-1,-1), 3),
-        ("TEXTCOLOR",     (3,0), (3,0), RED),   # Due Amount header red
-    ]))
-    elements.append(hdr)
-
     table_data          = []
-    bold_rows           = []
+    salesman_band_rows  = []
     salesman_total_rows = []
     grand_total_rows    = []
     current_salesman    = None
     record_count        = 0
+
+    def _summary_amt(val):
+        if val is None:
+            return ""
+        try:
+            f = float(val)
+            return "" if f == 0 else f"{f:,.0f}"
+        except Exception:
+            return str(val)
+
+    def _summary_total_amt(val):
+        if val is None:
+            return "-"
+        try:
+            f = float(val)
+            return "-" if f == 0 else f"{f:,.0f}"
+        except Exception:
+            return str(val)
 
     for row in rows:
         rt    = str(row.get("row_type", ""))
@@ -472,40 +597,38 @@ def generate_receivables_summary_pdf(rows: list) -> tuple[str, str, str]:
 
         if rt == "customer_total":
             record_count += 1
-            # Salesman changed — inject salesman header spanning all cols
             if sname and sname != current_salesman:
                 current_salesman = sname
                 heading = f"{scode}    {sname}" if scode else sname
                 idx = len(table_data)
-                table_data.append([heading] + [""] * 8)
-                bold_rows.append(idx)
+                table_data.append([heading, "", "", "", "", "", "", "", ""])
+                salesman_band_rows.append(idx)
 
             cells = [
-                "",          # salesman col blank (already shown in header)
+                "",
                 cname,
-                _fmt_amt(row.get("invoice_amount")),
-                _fmt_amt(row.get("due_amount")),
-                _fmt_amt(row.get("days_0_30")),
-                _fmt_amt(row.get("days_31_60")),
-                _fmt_amt(row.get("days_61_90")),
-                _fmt_amt(row.get("over_90_days")),
-                _fmt_amt(row.get("balance")),
+                _summary_amt(row.get("invoice_amount")),
+                _summary_amt(row.get("due_amount")),
+                _summary_amt(row.get("days_0_30")),
+                _summary_amt(row.get("days_31_60")),
+                _summary_amt(row.get("days_61_90")),
+                _summary_amt(row.get("over_90_days")),
+                _summary_amt(row.get("balance")),
             ]
             table_data.append(cells)
 
         elif rt == "salesman_total":
             cells = [
                 "Salesman Total", "",
-                _fmt_amt(row.get("invoice_amount")),
-                _fmt_amt(row.get("due_amount")),
-                _fmt_amt(row.get("days_0_30")),
-                _fmt_amt(row.get("days_31_60")),
-                _fmt_amt(row.get("days_61_90")),
-                _fmt_amt(row.get("over_90_days")),
-                _fmt_amt(row.get("balance")),
+                _summary_total_amt(row.get("invoice_amount")),
+                _summary_total_amt(row.get("due_amount")),
+                _summary_total_amt(row.get("days_0_30")),
+                _summary_total_amt(row.get("days_31_60")),
+                _summary_total_amt(row.get("days_61_90")),
+                _summary_total_amt(row.get("over_90_days")),
+                _summary_total_amt(row.get("balance")),
             ]
             idx = len(table_data)
-            bold_rows.append(idx)
             salesman_total_rows.append(idx)
             table_data.append(cells)
             current_salesman = None
@@ -513,56 +636,82 @@ def generate_receivables_summary_pdf(rows: list) -> tuple[str, str, str]:
         elif rt == "grand_total":
             cells = [
                 "Grand Total", "",
-                _fmt_amt(row.get("invoice_amount")),
-                _fmt_amt(row.get("due_amount")),
-                _fmt_amt(row.get("days_0_30")),
-                _fmt_amt(row.get("days_31_60")),
-                _fmt_amt(row.get("days_61_90")),
-                _fmt_amt(row.get("over_90_days")),
-                _fmt_amt(row.get("balance")),
+                _summary_total_amt(row.get("invoice_amount")),
+                _summary_total_amt(row.get("due_amount")),
+                _summary_total_amt(row.get("days_0_30")),
+                _summary_total_amt(row.get("days_31_60")),
+                _summary_total_amt(row.get("days_61_90")),
+                _summary_total_amt(row.get("over_90_days")),
+                _summary_total_amt(row.get("balance")),
             ]
             idx = len(table_data)
-            bold_rows.append(idx)
             grand_total_rows.append(idx)
             table_data.append(cells)
 
     if not table_data:
         raise ValueError("No summary data to render.")
 
-    t = Table(table_data, colWidths=SUMMARY_REC_COL_WIDTHS)
+    full_data = [SUMMARY_REC_HEADERS] + table_data
+    s_bands   = [r + 1 for r in salesman_band_rows]
+    s_totals  = [r + 1 for r in salesman_total_rows]
+    g_totals  = [r + 1 for r in grand_total_rows]
+
+    t = Table(full_data, colWidths=SUMMARY_REC_COL_WIDTHS, repeatRows=1)
+
     cmds = [
-        ("FONTNAME",      (0,0), (-1,-1), "Helvetica"),
-        ("FONTSIZE",      (0,0), (-1,-1), 7),
-        ("VALIGN",        (0,0), (-1,-1), "MIDDLE"),
-        ("TOPPADDING",    (0,0), (-1,-1), 2),
-        ("BOTTOMPADDING", (0,0), (-1,-1), 2),
-        ("LEFTPADDING",   (0,0), (-1,-1), 3),
-        ("RIGHTPADDING",  (0,0), (-1,-1), 3),
-        ("LINEBELOW",     (0,0), (-1,-1), 0.3, MID_GRAY),
+        ("FONTNAME",      (0,0), (-1,0), "Helvetica-Bold"),
+        ("FONTSIZE",      (0,0), (-1,0), 7),
+        ("ALIGN",         (0,0), (-1,0), "CENTER"),
+        ("VALIGN",        (0,0), (-1,0), "MIDDLE"),
+        ("BACKGROUND",    (0,0), (-1,0), LIGHT_GRAY),
+        ("BOX",           (0,0), (-1,0), 0.5, BLACK),
+        ("TOPPADDING",    (0,0), (-1,0), 4),
+        ("BOTTOMPADDING", (0,0), (-1,0), 4),
+        ("TEXTCOLOR",     (3,0), (3,0), RED),
+
+        ("FONTNAME",      (0,1), (-1,-1), "Helvetica"),
+        ("FONTSIZE",      (0,1), (-1,-1), 7),
+        ("VALIGN",        (0,1), (-1,-1), "MIDDLE"),
+        ("TOPPADDING",    (0,1), (-1,-1), 2),
+        ("BOTTOMPADDING", (0,1), (-1,-1), 2),
+        ("LEFTPADDING",   (0,0), (-1,-1), 4),
+        ("RIGHTPADDING",  (0,0), (-1,-1), 4),
+        ("LINEBELOW",     (0,1), (-1,-1), 0.3, MID_GRAY),
     ]
+
     for col in SUMMARY_REC_NUM_COLS:
-        cmds.append(("ALIGN", (col, 0), (col, -1), "RIGHT"))
-    for r in bold_rows:
-        cmds.append(("FONTNAME",   (0, r), (-1, r), "Helvetica-Bold"))
-        cmds.append(("BACKGROUND", (0, r), (-1, r), LIGHT_GRAY))
-    for r in salesman_total_rows:
-        cmds.append(("TEXTCOLOR",  (0, r), (-1, r), GREEN))
-        cmds.append(("BACKGROUND", (0, r), (-1, r), GREEN_LIGHT))
-    for r in grand_total_rows:
+        cmds.append(("ALIGN", (col, 1), (col, -1), "RIGHT"))
+    for col in range(0, 2):
+        cmds.append(("ALIGN", (col, 1), (col, -1), "LEFT"))
+
+    for r in s_bands:
         cmds += [
-            ("BACKGROUND", (0, r), (-1, r), BLUE_LIGHT),
-            ("FONTSIZE",   (0, r), (-1, r), 8),
+            ("FONTNAME",      (0, r), (-1, r), "Helvetica-Bold"),
+            ("FONTSIZE",      (0, r), (-1, r), 8),
+            ("TEXTCOLOR",     (0, r), (-1, r), GREEN),
+            ("BACKGROUND",    (0, r), (-1, r), SALESMAN_BG),
+            ("SPAN",          (0, r), (-1, r)),
+            ("TOPPADDING",    (0, r), (-1, r), 5),
+            ("BOTTOMPADDING", (0, r), (-1, r), 5),
+            ("ALIGN",         (0, r), (-1, r), "LEFT"),
         ]
 
-    # Salesman header rows styling: identify them as non-total bold rows
-    # They are bold_rows that are NOT in salesman_total_rows
-    salesman_hdr_rows = [r for r in bold_rows if r not in salesman_total_rows]
-    for r in salesman_hdr_rows:
+    for r in s_totals:
         cmds += [
-            ("TEXTCOLOR",  (0, r), (-1, r), GREEN),
-            ("BACKGROUND", (0, r), (-1, r), SALESMAN_BG),
-            ("SPAN",       (0, r), (-1, r)),
+            ("FONTNAME",      (0, r), (-1, r), "Helvetica-Bold"),
+            ("TEXTCOLOR",     (0, r), (-1, r), GREEN),
+            ("BACKGROUND",    (0, r), (-1, r), GREEN_LIGHT),
+            ("TOPPADDING",    (0, r), (-1, r), 3),
+            ("BOTTOMPADDING", (0, r), (-1, r), 3),
+        ]
+
+    for r in g_totals:
+        cmds += [
+            ("FONTNAME",   (0, r), (-1, r), "Helvetica-Bold"),
+            ("TEXTCOLOR",  (0, r), (-1, r), BLACK),
+            ("BACKGROUND", (0, r), (-1, r), BLUE_LIGHT),
             ("FONTSIZE",   (0, r), (-1, r), 8),
+            ("BOX",        (0, r), (-1, r), 0.8, BLACK),
         ]
 
     t.setStyle(TableStyle(cmds))
@@ -691,10 +840,11 @@ def _payable_col_header():
         ("FONTSIZE",      (0,0), (-1,-1), 7),
         ("ALIGN",         (0,0), (-1,-1), "CENTER"),
         ("VALIGN",        (0,0), (-1,-1), "MIDDLE"),
-        ("BACKGROUND",    (0,0), (-1,-1), LIGHT_GRAY),
-        ("GRID",          (0,0), (-1,-1), 0.4, MID_GRAY),
-        ("TOPPADDING",    (0,0), (-1,-1), 3),
-        ("BOTTOMPADDING", (0,0), (-1,-1), 3),
+        ("BACKGROUND",    (0,0), (-1,-1), WHITE),
+        ("BOX",           (0,0), (-1,-1), 0.5, BLACK),
+        ("LINEBELOW",     (0,0), (-1,-1), 1.0, BLACK),
+        ("TOPPADDING",    (0,0), (-1,-1), 4),
+        ("BOTTOMPADDING", (0,0), (-1,-1), 4),
         ("TEXTCOLOR",     (8,0), (8,0), RED),
     ]))
     return t
@@ -745,27 +895,36 @@ def generate_payables_pdf(
         elements.append(Paragraph(entity_name.upper(), styles["entity"]))
         elements.append(Spacer(1, 1*mm))
 
-    elements.append(_payable_col_header())
+    table_data           = []
+    supplier_header_rows = []
+    red_due_rows         = []
+    total_rows           = []
+    advance_rows         = []
+    grand_total_rows     = []
+    invoice_count        = 0
+    current_supplier     = None
 
-    table_data        = []
-    bold_rows         = []
-    red_due_rows      = []
-    grand_total_rows  = []
-    invoice_count     = 0
-    current_supplier  = None
+    def _pay_total_amt(val):
+        if val is None:
+            return "-"
+        try:
+            f = float(val)
+            return "-" if f == 0 else f"{f:,.0f}"
+        except Exception:
+            return str(val)
 
     for row in rows:
         rt       = str(row.get("row_type", ""))
-        ll       = str(row.get("line_label") or "")
-        supplier = row.get("supplier_name", "")
-        sup_code = row.get("supplier_code", "")
+        supplier = row.get("supplier_name", "") or ""
+        sup_code = row.get("supplier_code", "") or ""
 
         if rt in ("invoice", "advance", "special_entry"):
             if supplier and supplier != current_supplier:
                 current_supplier = supplier
                 heading = f"{sup_code} - {supplier}" if sup_code else supplier
                 table_data.append([heading] + [""] * 11)
-                bold_rows.append(len(table_data) - 1)
+                supplier_header_rows.append(len(table_data) - 1)
+
             cells = _payable_invoice_cells(row)
             due = row.get("due_amount")
             if due:
@@ -774,6 +933,8 @@ def generate_payables_pdf(
                         red_due_rows.append(len(table_data))
                 except Exception:
                     pass
+            if rt == "advance":
+                advance_rows.append(len(table_data))
             table_data.append(cells)
             if rt == "invoice":
                 invoice_count += 1
@@ -783,45 +944,113 @@ def generate_payables_pdf(
                 current_supplier = supplier
                 heading = f"{sup_code} - {supplier}" if sup_code else supplier
                 table_data.append([heading] + [""] * 11)
-                bold_rows.append(len(table_data) - 1)
-            cells = _payable_total_cells(row, "Total")
-            bold_rows.append(len(table_data))
+                supplier_header_rows.append(len(table_data) - 1)
+
+            cells = [
+                "", "", "Total", "", "", "",
+                _pay_total_amt(row.get("total_invoice_amount")),
+                _pay_total_amt(row.get("remaining_amount")),
+                _pay_total_amt(row.get("due_amount")),
+                _pay_total_amt(row.get("days_0_30")),
+                _pay_total_amt(row.get("over_30_days")),
+                _pay_total_amt(row.get("balance")),
+            ]
+            idx = len(table_data)
+            total_rows.append(idx)
             table_data.append(cells)
             current_supplier = None
 
         elif rt == "grand_total":
-            cells = _payable_total_cells(row, "Grand Total")
+            cells = [
+                "Grand Total", "", "", "", "", "",
+                _pay_total_amt(row.get("total_invoice_amount")),
+                _pay_total_amt(row.get("remaining_amount")),
+                _pay_total_amt(row.get("due_amount")),
+                _pay_total_amt(row.get("days_0_30")),
+                _pay_total_amt(row.get("over_30_days")),
+                _pay_total_amt(row.get("balance")),
+            ]
             idx = len(table_data)
-            bold_rows.append(idx)
             grand_total_rows.append(idx)
             table_data.append(cells)
 
     if table_data:
-        t = Table(table_data, colWidths=PAYABLE_COL_WIDTHS)
+        full_data = [PAYABLE_HEADERS] + table_data
+        s_headers = [r + 1 for r in supplier_header_rows]
+        s_red     = [r + 1 for r in red_due_rows]
+        s_totals  = [r + 1 for r in total_rows]
+        s_adv     = [r + 1 for r in advance_rows]
+        s_grand   = [r + 1 for r in grand_total_rows]
+
+        t = Table(full_data, colWidths=PAYABLE_COL_WIDTHS, repeatRows=1)
         cmds = [
-            ("FONTNAME",      (0,0), (-1,-1), "Helvetica"),
-            ("FONTSIZE",      (0,0), (-1,-1), 7),
-            ("VALIGN",        (0,0), (-1,-1), "MIDDLE"),
-            ("TOPPADDING",    (0,0), (-1,-1), 2),
-            ("BOTTOMPADDING", (0,0), (-1,-1), 2),
+            ("FONTNAME",      (0,0), (-1,0), "Helvetica-Bold"),
+            ("FONTSIZE",      (0,0), (-1,0), 7),
+            ("ALIGN",         (0,0), (-1,0), "CENTER"),
+            ("VALIGN",        (0,0), (-1,0), "MIDDLE"),
+            ("BACKGROUND",    (0,0), (-1,0), WHITE),
+            ("BOX",           (0,0), (-1,0), 0.5, BLACK),
+            ("LINEBELOW",     (0,0), (-1,0), 1.0, BLACK),
+            ("TOPPADDING",    (0,0), (-1,0), 4),
+            ("BOTTOMPADDING", (0,0), (-1,0), 4),
+            ("TEXTCOLOR",     (8,0), (8,0), RED),
+
+            ("FONTNAME",      (0,1), (-1,-1), "Helvetica"),
+            ("FONTSIZE",      (0,1), (-1,-1), 7),
+            ("VALIGN",        (0,1), (-1,-1), "MIDDLE"),
+            ("TOPPADDING",    (0,1), (-1,-1), 2),
+            ("BOTTOMPADDING", (0,1), (-1,-1), 2),
             ("LEFTPADDING",   (0,0), (-1,-1), 3),
             ("RIGHTPADDING",  (0,0), (-1,-1), 3),
-            ("LINEBELOW",     (0,0), (-1,-1), 0.3, MID_GRAY),
+            ("LINEBELOW",     (0,1), (-1,-1), 0.3, MID_GRAY),
         ]
         for col in PAYABLE_NUM_COLS:
-            cmds.append(("ALIGN", (col, 0), (col, -1), "RIGHT"))
+            cmds.append(("ALIGN", (col, 1), (col, -1), "RIGHT"))
         for col in range(0, 6):
-            cmds.append(("ALIGN", (col, 0), (col, -1), "LEFT"))
-        for r in bold_rows:
-            cmds.append(("FONTNAME",   (0, r), (-1, r), "Helvetica-Bold"))
-            cmds.append(("BACKGROUND", (0, r), (-1, r), LIGHT_GRAY))
-        for r in red_due_rows:
-            cmds.append(("TEXTCOLOR",  (8, r), (8, r), RED))
-        for r in grand_total_rows:
+            cmds.append(("ALIGN", (col, 1), (col, -1), "LEFT"))
+
+        for r in s_headers:
             cmds += [
-                ("BACKGROUND", (0, r), (-1, r), BLUE_LIGHT),
-                ("FONTSIZE",   (0, r), (-1, r), 8),
+                ("SPAN",       (0, r), (-1, r)),
+                ("FONTNAME",   (0, r), (-1, r), "Helvetica-Bold"),
+                ("TEXTCOLOR",  (0, r), (-1, r), BLACK),
+                ("LINEBELOW",  (0, r), (-1, r), 0, WHITE),
+                ("TOPPADDING", (0, r), (-1, r), 4),
+                ("BOTTOMPADDING", (0, r), (-1, r), 2),
             ]
+
+        for r in s_red:
+            cmds.append(("TEXTCOLOR", (8, r), (8, r), RED))
+
+        for r in s_adv:
+            cmds += [
+                ("FONTNAME",  (0, r), (-1, r), "Helvetica-Oblique"),
+                ("TEXTCOLOR", (0, r), (-1, r), BLACK),
+            ]
+
+        for r in s_totals:
+            cmds += [
+                ("FONTNAME",      (0, r), (-1, r), "Helvetica-Bold"),
+                ("TEXTCOLOR",     (0, r), (-1, r), BLACK),
+                ("BACKGROUND",    (0, r), (-1, r), WHITE),
+                ("LINEABOVE",     (0, r), (-1, r), 0.8, BLACK),
+                ("LINEBELOW",     (0, r), (-1, r), 0.8, BLACK),
+                ("TOPPADDING",    (0, r), (-1, r), 3),
+                ("BOTTOMPADDING", (0, r), (-1, r), 3),
+            ]
+
+        for r in s_grand:
+            cmds += [
+                ("FONTNAME",      (0, r), (-1, r), "Helvetica-Bold"),
+                ("TEXTCOLOR",     (0, r), (-1, r), BLACK),
+                ("BACKGROUND",    (0, r), (-1, r), WHITE),
+                ("LINEABOVE",     (0, r), (-1, r), 1.0, BLACK),
+                ("LINEBELOW",     (0, r), (-1, r), 1.0, BLACK),
+                ("FONTSIZE",      (0, r), (-1, r), 8),
+                ("TOPPADDING",    (0, r), (-1, r), 4),
+                ("BOTTOMPADDING", (0, r), (-1, r), 4),
+            ]
+
         t.setStyle(TableStyle(cmds))
         elements.append(t)
 
@@ -851,7 +1080,12 @@ def generate_payables_summary_pdf(rows: list) -> tuple[str, str, str]:
     doc, filepath = _new_doc(filename)
     styles = _styles()
     now = datetime.now()
-    elements = _build_header(styles, as_on=now.strftime("%d/%m/%Y"), subtitle="AGING PAYABLES")
+    elements = _build_header(
+        styles,
+        as_on=now.strftime("%d/%m/%Y"),
+        subtitle="AGING PAYABLES",
+        detail_label="Summary",
+    )
     elements.append(Paragraph("PAYABLES SUMMARY REPORT", styles["entity"]))
     elements.append(Spacer(1, 2*mm))
 
