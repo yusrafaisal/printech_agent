@@ -5,7 +5,6 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { composeEmailDraft, extractEmails, isEmailDraft, parseAttachmentLabel, parseEmailDraft } from "./draft-utils";
 
-const LAN_API = "http://192.168.40.31:8000";
 const DEFAULT_LOCAL_API = "http://localhost:8000";
 
 function getApiBaseUrl() {
@@ -19,7 +18,7 @@ function getApiBaseUrl() {
       return DEFAULT_LOCAL_API;
     }
   }
-  return LAN_API;
+  return DEFAULT_LOCAL_API;
 }
 const MAX_CONVERSATIONS = 5;
 const MAX_MESSAGES = 50;

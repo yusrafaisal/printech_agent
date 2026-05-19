@@ -1,7 +1,6 @@
 "use client";
 import { useState } from "react";
 
-const LAN_API = "http://192.168.40.31:8000";
 const DEFAULT_LOCAL_API = "http://localhost:8000";
 
 function getApiBaseUrl() {
@@ -15,7 +14,7 @@ function getApiBaseUrl() {
       return DEFAULT_LOCAL_API;
     }
   }
-  return LAN_API;
+  return DEFAULT_LOCAL_API;
 }
 
 export default function AdminPage() {
