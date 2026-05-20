@@ -17,6 +17,7 @@ function getApiBaseUrl() {
     if (host === "localhost" || host === "127.0.0.1") {
       return DEFAULT_LOCAL_API;
     }
+    return `${window.location.protocol}//${window.location.host}`;
   }
   return DEFAULT_LOCAL_API;
 }
