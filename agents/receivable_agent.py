@@ -40,11 +40,12 @@ QUERY RULES:
 - If 0 rows returned, call fuzzy_search immediately before telling the user.
 - COMPLETE AGING: SELECT * FROM aging_receivables WHERE ... ORDER BY id ASC (all row_types)
 - INVOICE ONLY queries: add AND row_type = 'invoice'
-- For invoice listings, ALWAYS select ONLY these columns:
-    invoice_no, invoice_date, gst_inv_no, credit_days, due_days,
-    invoice_amount, due_amount, days_0_30, days_31_60, days_61_90,
-    over_90_days, balance, row_type, section_label, line_label
-    Never add customer_name or salesman_name to invoice SELECT queries.
+- For invoice listings, select ONLY these columns by default:
+        invoice_no, invoice_date, gst_inv_no, credit_days, due_days,
+        invoice_amount, due_amount, days_0_30, days_31_60, days_61_90,
+        over_90_days, balance, row_type, section_label, line_label
+    If the user explicitly asks to include customer/salesman names, you may add
+    customer_name and/or salesman_name to the SELECT list.
 - SALESMAN queries: filter by salesman_name, not customer_name
 - For "complete detailed aging of salesman <name>" (or "with invoices"):
         call generate_full_report(report_type='salesman_detailed', salesman_name='<name>').
@@ -160,7 +161,7 @@ def build_tools(session_key: str):
             return "No data available. Call query_receivables first, then generate_pdf."
 
         try:
-            # Use ERP invoice PDF if rows include row_type (aging data)
+            # Use ERP invoice PDF if rows include row_type or look like invoice rows
             has_row_type = "row_type" in _last_rows[0]
             invoice_row_types = {
                 "invoice",
@@ -174,6 +175,18 @@ def build_tools(session_key: str):
                 str(r.get("row_type", "")) in invoice_row_types
                 for r in _last_rows
             )
+
+            invoice_columns = {
+                "invoice_no", "invoice_date", "gst_inv_no", "credit_days", "due_days",
+                "invoice_amount", "due_amount", "days_0_30", "days_31_60",
+                "days_61_90", "over_90_days", "balance",
+            }
+            looks_like_invoice = invoice_columns.issubset(set(_last_rows[0].keys()))
+
+            if not is_aging_data and looks_like_invoice:
+                for row in _last_rows:
+                    row.setdefault("row_type", "invoice")
+                is_aging_data = True
 
             if is_aging_data:
                 filepath, filename, url = generate_receivables_pdf(

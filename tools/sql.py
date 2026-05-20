@@ -161,6 +161,9 @@ def get_receivables_summary() -> list[dict]:
             id, row_type,
             salesman_name, salesman_code,
             customer_name, customer_code,
+      (SELECT MAX(i.credit_days) FROM aging_receivables i
+       WHERE i.customer_code = aging_receivables.customer_code
+       AND i.row_type = 'invoice') as credit_days,
             invoice_amount, due_amount,
             days_0_30, days_31_60,
             days_61_90, over_90_days, balance
@@ -178,6 +181,9 @@ def get_salesman_summary(salesman_name: str) -> list[dict]:
             id, row_type,
             salesman_name, salesman_code,
             customer_name, customer_code,
+      (SELECT MAX(i.credit_days) FROM aging_receivables i
+       WHERE i.customer_code = aging_receivables.customer_code
+       AND i.row_type = 'invoice') as credit_days,
             invoice_amount, due_amount,
             days_0_30, days_31_60,
             days_61_90, over_90_days, balance
@@ -212,14 +218,16 @@ def get_complete_payables_detail() -> list[dict]:
 def get_payables_summary() -> list[dict]:
     """Supplier totals + grand total ordered by id."""
     sql = """
-        SELECT
-            id, row_type,
-            supplier_name, supplier_code,
-            total_invoice_amount, remaining_amount,
-            due_amount, days_0_30, over_30_days, balance
-        FROM aging_payables
-        WHERE row_type IN ('supplier_total', 'grand_total')
-        ORDER BY id ASC
+    SELECT 
+      s.row_type, s.supplier_code, s.supplier_name,
+      (SELECT MAX(i.credit_days) FROM aging_payables i 
+       WHERE i.supplier_code = s.supplier_code 
+       AND i.row_type = 'invoice') as credit_days,
+      s.total_invoice_amount, s.remaining_amount, s.due_amount,
+      s.days_0_30, s.over_30_days, s.balance
+    FROM aging_payables s
+    WHERE s.row_type IN ('supplier_total', 'grand_total')
+    ORDER BY s.id
     """
     return execute_sql(sql)
 

@@ -542,13 +542,13 @@ def generate_receivables_pdf(
 
 # ── RECEIVABLES SUMMARY PDF ──
 
-SUMMARY_REC_COL_WIDTHS = [45*mm, 55*mm, 28*mm, 28*mm, 22*mm, 22*mm, 22*mm, 24*mm, 26*mm]
+SUMMARY_REC_COL_WIDTHS = [30*mm, 60*mm, 12*mm, 26*mm, 26*mm, 22*mm, 22*mm, 22*mm, 22*mm, 26*mm]
 SUMMARY_REC_HEADERS = [
-    "Salesman", "Customer",
-    "Invoice\nAmount", "Due\nAmount",
-    "0-30\nDays", "31-60\nDays", "61-90\nDays", "Over 90\nDays", "Balance"
+    "Customer Description", "",
+    "Cr.\nDays", "Inv. Amount", "Due Amount",
+    "0-30 Days", "31-60 Days", "61-90 Days", "ver 90 Days", "Balance"
 ]
-SUMMARY_REC_NUM_COLS = list(range(2, 9))
+SUMMARY_REC_NUM_COLS = list(range(2, 10))
 
 
 def generate_receivables_summary_pdf(rows: list) -> tuple[str, str, str]:
@@ -561,9 +561,6 @@ def generate_receivables_summary_pdf(rows: list) -> tuple[str, str, str]:
         as_on=now.strftime("%d/%m/%Y"),
         detail_label="Summary",
     )
-    elements.append(Paragraph("RECEIVABLES SUMMARY REPORT", styles["entity"]))
-    elements.append(Spacer(1, 2*mm))
-
     table_data          = []
     salesman_band_rows  = []
     salesman_total_rows = []
@@ -599,14 +596,18 @@ def generate_receivables_summary_pdf(rows: list) -> tuple[str, str, str]:
             record_count += 1
             if sname and sname != current_salesman:
                 current_salesman = sname
-                heading = f"{scode}    {sname}" if scode else sname
+                heading = Paragraph(
+                    f"<u>{scode}    {sname}</u>" if scode else f"<u>{sname}</u>",
+                    styles["customer_hdr"],
+                )
                 idx = len(table_data)
-                table_data.append([heading, "", "", "", "", "", "", "", ""])
+                table_data.append([heading, "", "", "", "", "", "", "", "", ""])
                 salesman_band_rows.append(idx)
 
             cells = [
                 "",
                 cname,
+                _int_or_blank(row.get("credit_days")),
                 _summary_amt(row.get("invoice_amount")),
                 _summary_amt(row.get("due_amount")),
                 _summary_amt(row.get("days_0_30")),
@@ -619,7 +620,7 @@ def generate_receivables_summary_pdf(rows: list) -> tuple[str, str, str]:
 
         elif rt == "salesman_total":
             cells = [
-                "Salesman Total", "",
+                "Salesman Total", "", "",
                 _summary_total_amt(row.get("invoice_amount")),
                 _summary_total_amt(row.get("due_amount")),
                 _summary_total_amt(row.get("days_0_30")),
@@ -635,7 +636,7 @@ def generate_receivables_summary_pdf(rows: list) -> tuple[str, str, str]:
 
         elif rt == "grand_total":
             cells = [
-                "Grand Total", "",
+                "Grand Total", "", "",
                 _summary_total_amt(row.get("invoice_amount")),
                 _summary_total_amt(row.get("due_amount")),
                 _summary_total_amt(row.get("days_0_30")),
@@ -663,11 +664,12 @@ def generate_receivables_summary_pdf(rows: list) -> tuple[str, str, str]:
         ("FONTSIZE",      (0,0), (-1,0), 7),
         ("ALIGN",         (0,0), (-1,0), "CENTER"),
         ("VALIGN",        (0,0), (-1,0), "MIDDLE"),
-        ("BACKGROUND",    (0,0), (-1,0), LIGHT_GRAY),
+        ("BACKGROUND",    (0,0), (-1,0), WHITE),
         ("BOX",           (0,0), (-1,0), 0.5, BLACK),
         ("TOPPADDING",    (0,0), (-1,0), 4),
         ("BOTTOMPADDING", (0,0), (-1,0), 4),
-        ("TEXTCOLOR",     (3,0), (3,0), RED),
+        ("TEXTCOLOR",     (4,0), (4,0), RED),
+        ("FONTNAME",      (4,0), (4,0), "Helvetica-Bold"),
 
         ("FONTNAME",      (0,1), (-1,-1), "Helvetica"),
         ("FONTSIZE",      (0,1), (-1,-1), 7),
@@ -677,6 +679,7 @@ def generate_receivables_summary_pdf(rows: list) -> tuple[str, str, str]:
         ("LEFTPADDING",   (0,0), (-1,-1), 4),
         ("RIGHTPADDING",  (0,0), (-1,-1), 4),
         ("LINEBELOW",     (0,1), (-1,-1), 0.3, MID_GRAY),
+        ("TEXTCOLOR",     (4,1), (4,-1), RED),
     ]
 
     for col in SUMMARY_REC_NUM_COLS:
@@ -687,31 +690,35 @@ def generate_receivables_summary_pdf(rows: list) -> tuple[str, str, str]:
     for r in s_bands:
         cmds += [
             ("FONTNAME",      (0, r), (-1, r), "Helvetica-Bold"),
-            ("FONTSIZE",      (0, r), (-1, r), 8),
-            ("TEXTCOLOR",     (0, r), (-1, r), GREEN),
-            ("BACKGROUND",    (0, r), (-1, r), SALESMAN_BG),
+            ("FONTSIZE",      (0, r), (-1, r), 9),
+            ("TEXTCOLOR",     (0, r), (-1, r), BLACK),
             ("SPAN",          (0, r), (-1, r)),
-            ("TOPPADDING",    (0, r), (-1, r), 5),
-            ("BOTTOMPADDING", (0, r), (-1, r), 5),
+            ("TOPPADDING",    (0, r), (-1, r), 6),
+            ("BOTTOMPADDING", (0, r), (-1, r), 3),
             ("ALIGN",         (0, r), (-1, r), "LEFT"),
+            ("LINEBELOW",     (0, r), (-1, r), 0, WHITE),
         ]
 
     for r in s_totals:
         cmds += [
             ("FONTNAME",      (0, r), (-1, r), "Helvetica-Bold"),
-            ("TEXTCOLOR",     (0, r), (-1, r), GREEN),
-            ("BACKGROUND",    (0, r), (-1, r), GREEN_LIGHT),
+            ("TEXTCOLOR",     (0, r), (-1, r), BLACK),
+            ("BACKGROUND",    (0, r), (-1, r), WHITE),
+            ("BOX",           (0, r), (-1, r), 0.5, MID_GRAY),
             ("TOPPADDING",    (0, r), (-1, r), 3),
             ("BOTTOMPADDING", (0, r), (-1, r), 3),
+            ("LINEBELOW",     (0, r), (-1, r), 0, WHITE),
         ]
 
     for r in g_totals:
         cmds += [
-            ("FONTNAME",   (0, r), (-1, r), "Helvetica-Bold"),
-            ("TEXTCOLOR",  (0, r), (-1, r), BLACK),
-            ("BACKGROUND", (0, r), (-1, r), BLUE_LIGHT),
-            ("FONTSIZE",   (0, r), (-1, r), 8),
-            ("BOX",        (0, r), (-1, r), 0.8, BLACK),
+            ("FONTNAME",      (0, r), (-1, r), "Helvetica-Bold"),
+            ("TEXTCOLOR",     (0, r), (0, r), GREEN),
+            ("TEXTCOLOR",     (1, r), (-1, r), BLACK),
+            ("FONTSIZE",      (0, r), (-1, r), 8),
+            ("BOX",           (0, r), (-1, r), 0.8, BLACK),
+            ("TOPPADDING",    (0, r), (-1, r), 4),
+            ("BOTTOMPADDING", (0, r), (-1, r), 4),
         ]
 
     t.setStyle(TableStyle(cmds))
@@ -763,6 +770,13 @@ def generate_generic_pdf(
     filename = f"receivables_{str(uuid.uuid4())[:8]}.pdf"
     doc, filepath = _new_doc(filename)
     styles = _styles()
+    cell_style = ParagraphStyle(
+        "generic_cell",
+        parent=getSampleStyleSheet()["Normal"],
+        fontSize=7,
+        leading=9,
+        wordWrap="CJK",
+    )
     now = datetime.now()
     elements = _build_header(styles, as_on=now.strftime("%d/%m/%Y"), subtitle=title.upper())
 
@@ -789,7 +803,8 @@ def generate_generic_pdf(
             elif col in NUMERIC_COLS:
                 cells.append(_fmt_amt(val))
             else:
-                cells.append(str(val) if val is not None else "")
+                text = str(val) if val is not None else ""
+                cells.append(Paragraph(text, cell_style))
         table_data.append(cells)
 
     cmds = [
@@ -1061,13 +1076,13 @@ def generate_payables_pdf(
 
 # ── PAYABLES SUMMARY PDF ──
 
-PAYABLE_SUMMARY_COL_WIDTHS = [70*mm, 30*mm, 32*mm, 28*mm, 28*mm, 25*mm, 25*mm, 27*mm]
+PAYABLE_SUMMARY_COL_WIDTHS = [22*mm, 60*mm, 12*mm, 28*mm, 28*mm, 24*mm, 24*mm, 26*mm]
 PAYABLE_SUMMARY_HEADERS = [
-    "Supplier", "Supplier\nCode",
-    "Total Invoice\nAmount", "Remaining\nAmount",
-    "Due\nAmount", "0-30\nDays", "Over 30\nDays", "Balance"
+    "Supplier\nCode", "Supplier Description",
+    "Cr.\nDays", "Remaining\nInv. Amount", "Due\nAmount",
+    "0-30\nDays", "Over 30\nDays", "Balance"
 ]
-PAYABLE_SUMMARY_NUM_COLS = list(range(2, 8))
+PAYABLE_SUMMARY_NUM_COLS = list(range(3, 8))
 
 
 def generate_payables_summary_pdf(rows: list) -> tuple[str, str, str]:
@@ -1086,25 +1101,23 @@ def generate_payables_summary_pdf(rows: list) -> tuple[str, str, str]:
         subtitle="AGING PAYABLES",
         detail_label="Summary",
     )
-    elements.append(Paragraph("PAYABLES SUMMARY REPORT", styles["entity"]))
-    elements.append(Spacer(1, 2*mm))
-
     hdr = Table([PAYABLE_SUMMARY_HEADERS], colWidths=PAYABLE_SUMMARY_COL_WIDTHS, repeatRows=1)
     hdr.setStyle(TableStyle([
         ("FONTNAME",      (0,0), (-1,-1), "Helvetica-Bold"),
         ("FONTSIZE",      (0,0), (-1,-1), 7),
         ("ALIGN",         (0,0), (-1,-1), "CENTER"),
         ("VALIGN",        (0,0), (-1,-1), "MIDDLE"),
-        ("BACKGROUND",    (0,0), (-1,-1), LIGHT_GRAY),
-        ("GRID",          (0,0), (-1,-1), 0.4, MID_GRAY),
+        ("BACKGROUND",    (0,0), (-1,-1), WHITE),
+        ("LINEABOVE",     (0,0), (-1,-1), 0.8, BLACK),
+        ("LINEBELOW",     (0,0), (-1,-1), 0.8, BLACK),
         ("TOPPADDING",    (0,0), (-1,-1), 3),
         ("BOTTOMPADDING", (0,0), (-1,-1), 3),
-        ("TEXTCOLOR",     (4,0), (4,0), RED),   # Due Amount red
+        ("TEXTCOLOR",     (4,0), (4,0), RED),
     ]))
     elements.append(hdr)
 
     table_data       = []
-    bold_rows        = []
+    red_due_rows      = []
     grand_total_rows = []
     record_count     = 0
 
@@ -1114,9 +1127,9 @@ def generate_payables_summary_pdf(rows: list) -> tuple[str, str, str]:
         if rt == "supplier_total":
             record_count += 1
             cells = [
-                row.get("supplier_name") or "",
                 row.get("supplier_code") or "",
-                _fmt_amt(row.get("total_invoice_amount")),
+                row.get("supplier_name") or "",
+                _int_or_blank(row.get("credit_days")),
                 _fmt_amt(row.get("remaining_amount")),
                 _fmt_amt(row.get("due_amount")),
                 _fmt_amt(row.get("days_0_30")),
@@ -1124,19 +1137,22 @@ def generate_payables_summary_pdf(rows: list) -> tuple[str, str, str]:
                 _fmt_amt(row.get("balance")),
             ]
             table_data.append(cells)
+            due = row.get("due_amount")
+            try:
+                if due and float(due) > 0:
+                    red_due_rows.append(len(table_data) - 1)
+            except Exception:
+                pass
 
         elif rt == "grand_total":
             cells = [
-                "Grand Total", "",
-                _fmt_amt(row.get("total_invoice_amount")),
-                _fmt_amt(row.get("remaining_amount")),
+                "Grand Total", "", "", "",
                 _fmt_amt(row.get("due_amount")),
                 _fmt_amt(row.get("days_0_30")),
                 _fmt_amt(row.get("over_30_days")),
                 _fmt_amt(row.get("balance")),
             ]
             idx = len(table_data)
-            bold_rows.append(idx)
             grand_total_rows.append(idx)
             table_data.append(cells)
 
@@ -1153,19 +1169,23 @@ def generate_payables_summary_pdf(rows: list) -> tuple[str, str, str]:
         ("LEFTPADDING",   (0,0), (-1,-1), 3),
         ("RIGHTPADDING",  (0,0), (-1,-1), 3),
         ("LINEBELOW",     (0,0), (-1,-1), 0.3, MID_GRAY),
-        ("GRID",          (0,0), (-1,-1), 0.3, MID_GRAY),
     ]
     for col in PAYABLE_SUMMARY_NUM_COLS:
         cmds.append(("ALIGN", (col, 0), (col, -1), "RIGHT"))
     for col in range(0, 2):
         cmds.append(("ALIGN", (col, 0), (col, -1), "LEFT"))
-    for r in bold_rows:
-        cmds.append(("FONTNAME",   (0, r), (-1, r), "Helvetica-Bold"))
-        cmds.append(("BACKGROUND", (0, r), (-1, r), LIGHT_GRAY))
+    for r in red_due_rows:
+        cmds.append(("TEXTCOLOR", (4, r), (4, r), RED))
     for r in grand_total_rows:
         cmds += [
-            ("BACKGROUND", (0, r), (-1, r), BLUE_LIGHT),
-            ("FONTSIZE",   (0, r), (-1, r), 8),
+            ("FONTNAME",      (0, r), (-1, r), "Helvetica-Bold"),
+            ("TEXTCOLOR",     (0, r), (0, r), GREEN),
+            ("TEXTCOLOR",     (1, r), (-1, r), BLACK),
+            ("BACKGROUND",    (0, r), (-1, r), WHITE),
+            ("LINEABOVE",     (0, r), (-1, r), 0.8, BLACK),
+            ("FONTSIZE",      (0, r), (-1, r), 8),
+            ("TOPPADDING",    (0, r), (-1, r), 4),
+            ("BOTTOMPADDING", (0, r), (-1, r), 4),
         ]
     t.setStyle(TableStyle(cmds))
     elements.append(t)

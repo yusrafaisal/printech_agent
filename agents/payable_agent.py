@@ -43,6 +43,12 @@ QUERY RULES:
     ORDER BY id ASC
     This includes advances, supplier total automatically.
 - Only filter row_type when user explicitly asks for ONLY invoices (no totals).
+- For invoice listings, ALWAYS include these columns:
+        pv_no, bill_date, bill_no, pv_date, credit_days, due_days,
+        total_invoice_amount, remaining_amount, due_amount,
+        days_0_30, over_30_days, balance, row_type, line_label
+    If the user explicitly asks to include supplier names, you may add
+    supplier_name to the SELECT list.
 - For summary/aggregate queries across all suppliers, use row_type filters as needed.
 - For large results (>15 rows), suggest generating a PDF.
 - Format numbers with commas. Dates as DD-Mon-YY.
@@ -126,6 +132,18 @@ def build_tools(session_key: str):
             is_payable_data = has_row_type and any(
                 str(r.get("row_type", "")) in payable_row_types for r in _last_rows
             )
+
+            invoice_columns = {
+                "pv_no", "bill_date", "bill_no", "pv_date", "credit_days", "due_days",
+                "total_invoice_amount", "remaining_amount", "due_amount",
+                "days_0_30", "over_30_days", "balance",
+            }
+            looks_like_invoice = invoice_columns.issubset(set(_last_rows[0].keys()))
+
+            if not is_payable_data and looks_like_invoice:
+                for row in _last_rows:
+                    row.setdefault("row_type", "invoice")
+                is_payable_data = True
 
             if is_payable_data:
                 filepath, filename, url = generate_payables_pdf(
