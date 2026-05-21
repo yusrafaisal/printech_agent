@@ -2,7 +2,7 @@
 PrintTech Report Watcher — Network Drive Event-Based Watcher
 =============================================================
 Watches BOTH receivable and payable files for changes and auto-loads into PostgreSQL.
-Only triggers when the ERP actually modifies a file — no fixed interval polling.
+Combines watchdog events + 5-minute polling fallback for reliability on SMB shares.
 
 Usage:
     pip install watchdog
@@ -21,16 +21,20 @@ from watchdog.events import FileSystemEventHandler
 import subprocess
 
 # Mount network drive
-subprocess.run(
+result = subprocess.run(
     ['net', 'use', r'\\192.168.40.9\ERP  Reports', 'pTp)(87^%43', '/user:Administrator', '/persistent:no'],
-    capture_output=True
+    capture_output=True, text=True
 )
+print(f"[NET USE] returncode: {result.returncode}")
+print(f"[NET USE] stdout: {result.stdout.strip()}")
+print(f"[NET USE] stderr: {result.stderr.strip()}")
 
 # ── Config ───────────────────────────────────────────
 WATCH_FOLDER    = r"\\192.168.40.9\ERP  Reports"
 RECEIVABLE_FILE = "fgl_agingreceivable.xls"
 PAYABLE_FILE    = "fgl_agingpayable.xls"
 BACKUP_FOLDER   = r"C:\printech-reports\processed"
+POLL_INTERVAL_S = 5 * 60  # 5 minutes
 # ─────────────────────────────────────────────────────
 
 os.makedirs(BACKUP_FOLDER, exist_ok=True)
@@ -65,11 +69,11 @@ class ReportChangeHandler(FileSystemEventHandler):
         now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
 
         if filename == RECEIVABLE_FILE.lower():
-            print(f"\n[{now}] Change detected: RECEIVABLES")
+            print(f"\n[{now}] Watchdog detected change: RECEIVABLES")
             _do_load(event.src_path, load_receivables_report, RECEIVABLE_FILE, "RECEIVABLES")
 
         elif filename == PAYABLE_FILE.lower():
-            print(f"\n[{now}] Change detected: PAYABLES")
+            print(f"\n[{now}] Watchdog detected change: PAYABLES")
             _do_load(event.src_path, load_payables_report, PAYABLE_FILE, "PAYABLES")
 
 
@@ -82,29 +86,65 @@ if __name__ == "__main__":
     print(f"  - {RECEIVABLE_FILE}")
     print(f"  - {PAYABLE_FILE}")
     print(f"Backups saved to: {BACKUP_FOLDER}")
-    print("\nMake sure VPN is connected before starting.")
-    print("Press Ctrl+C to stop.\n")
+    print(f"Poll interval: every {POLL_INTERVAL_S // 60} minutes")
+    print("\nPress Ctrl+C to stop.\n")
 
     event_handler = ReportChangeHandler()
-
-    # PollingObserver works better for network drives
     observer = PollingObserver(timeout=30)
     observer.schedule(event_handler, WATCH_FOLDER, recursive=False)
     observer.start()
-
     print("Watcher active. Listening for file changes...\n")
 
+    # Polling fallback state
+    last_poll_at    = time.monotonic() - POLL_INTERVAL_S  # fire immediately on first loop
+    last_recv_mtime = 0
+    last_pay_mtime  = 0
+
     cleanup_interval_s = 24 * 60 * 60
-    last_cleanup_at = time.monotonic()
+    last_cleanup_at    = time.monotonic()
     cleanup_pdf_folder()
 
     try:
         while True:
-            now = time.monotonic()
-            if now - last_cleanup_at >= cleanup_interval_s:
+            now_m = time.monotonic()
+
+            # ── 5-minute polling fallback ──
+            if now_m - last_poll_at >= POLL_INTERVAL_S:
+                last_poll_at = now_m
+                now_str = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+                print(f"[{now_str}] Polling file mtimes...")
+
+                recv_path = os.path.join(WATCH_FOLDER, RECEIVABLE_FILE)
+                try:
+                    mtime = os.path.getmtime(recv_path)
+                    if mtime != last_recv_mtime:
+                        last_recv_mtime = mtime
+                        print(f"[POLL] Change detected: RECEIVABLES")
+                        _do_load(recv_path, load_receivables_report, RECEIVABLE_FILE, "RECEIVABLES")
+                    else:
+                        print(f"[POLL] RECEIVABLES unchanged")
+                except Exception as e:
+                    print(f"[POLL] Error checking RECEIVABLES: {e}")
+
+                pay_path = os.path.join(WATCH_FOLDER, PAYABLE_FILE)
+                try:
+                    mtime = os.path.getmtime(pay_path)
+                    if mtime != last_pay_mtime:
+                        last_pay_mtime = mtime
+                        print(f"[POLL] Change detected: PAYABLES")
+                        _do_load(pay_path, load_payables_report, PAYABLE_FILE, "PAYABLES")
+                    else:
+                        print(f"[POLL] PAYABLES unchanged")
+                except Exception as e:
+                    print(f"[POLL] Error checking PAYABLES: {e}")
+
+            # ── Daily PDF cleanup ──
+            if now_m - last_cleanup_at >= cleanup_interval_s:
                 cleanup_pdf_folder()
-                last_cleanup_at = now
+                last_cleanup_at = now_m
+
             time.sleep(1)
+
     except KeyboardInterrupt:
         print("\nStopping watcher...")
         observer.stop()
