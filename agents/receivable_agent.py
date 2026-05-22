@@ -40,12 +40,11 @@ QUERY RULES:
 - If 0 rows returned, call fuzzy_search immediately before telling the user.
 - COMPLETE AGING: SELECT * FROM aging_receivables WHERE ... ORDER BY id ASC (all row_types)
 - INVOICE ONLY queries: add AND row_type = 'invoice'
-- For invoice listings, select ONLY these columns by default:
-        invoice_no, invoice_date, gst_inv_no, credit_days, due_days,
-        invoice_amount, due_amount, days_0_30, days_31_60, days_61_90,
-        over_90_days, balance, row_type, section_label, line_label
-    If the user explicitly asks to include customer/salesman names, you may add
-    customer_name and/or salesman_name to the SELECT list.
+- For invoice listings, ALWAYS include these columns:
+    invoice_no, invoice_date, gst_inv_no, credit_days, due_days,
+    invoice_amount, due_amount, days_0_30, days_31_60, days_61_90,
+    over_90_days, balance, row_type, section_label, line_label,
+    customer_name, salesman_name
 - SALESMAN queries: filter by salesman_name, not customer_name
 - For "complete detailed aging of salesman <name>" (or "with invoices"):
         call generate_full_report(report_type='salesman_detailed', salesman_name='<name>').
@@ -159,6 +158,15 @@ def build_tools(session_key: str):
         nonlocal _last_rows
         if not _last_rows:
             return "No data available. Call query_receivables first, then generate_pdf."
+
+        actual_name = None
+        for row in _last_rows:
+            name = row.get("customer_name") or row.get("salesman_name") or ""
+            if name:
+                actual_name = name
+                break
+        if actual_name:
+            entity_name = actual_name
 
         try:
             # Use ERP invoice PDF if rows include row_type or look like invoice rows

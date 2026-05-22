@@ -44,11 +44,10 @@ QUERY RULES:
     This includes advances, supplier total automatically.
 - Only filter row_type when user explicitly asks for ONLY invoices (no totals).
 - For invoice listings, ALWAYS include these columns:
-        pv_no, bill_date, bill_no, pv_date, credit_days, due_days,
-        total_invoice_amount, remaining_amount, due_amount,
-        days_0_30, over_30_days, balance, row_type, line_label
-    If the user explicitly asks to include supplier names, you may add
-    supplier_name to the SELECT list.
+    pv_no, bill_date, bill_no, pv_date, credit_days, due_days,
+    total_invoice_amount, remaining_amount, due_amount,
+    days_0_30, over_30_days, balance, row_type, line_label,
+    supplier_name
 - For summary/aggregate queries across all suppliers, use row_type filters as needed.
 - For large results (>15 rows), suggest generating a PDF.
 - Format numbers with commas. Dates as DD-Mon-YY.
@@ -125,6 +124,15 @@ def build_tools(session_key: str):
         nonlocal _last_rows
         if not _last_rows:
             return "No data available. Call query_payables first."
+
+        actual_name = None
+        for row in _last_rows:
+            name = row.get("supplier_name") or ""
+            if name:
+                actual_name = name
+                break
+        if actual_name:
+            entity_name = actual_name
 
         try:
             has_row_type = "row_type" in _last_rows[0]

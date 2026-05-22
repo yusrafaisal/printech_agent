@@ -94,7 +94,8 @@ KEY RULES:
 4. OVERDUE: due_amount > 0 AND row_type = 'invoice'
 5. COMPLETE AGING: SELECT * FROM aging_payables WHERE supplier_name ILIKE '%name%' ORDER BY id ASC
 6. For invoice listing, select: pv_no, bill_date, bill_no, pv_date, credit_days, due_days,
-   total_invoice_amount, remaining_amount, due_amount, days_0_30, over_30_days, balance, row_type, line_label
+   total_invoice_amount, remaining_amount, due_amount, days_0_30, over_30_days, balance, row_type, line_label,
+   supplier_name
 7. NEVER sum without row_type filter.
 8. Dates as DD-Mon-YY. Numbers with commas.
 """
