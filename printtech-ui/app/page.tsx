@@ -48,6 +48,7 @@ type User = {
 type DataStatus = {
   receivable: string | null;
   payable: string | null;
+  stock_p1: string | null;
 };
 
 
@@ -56,11 +57,11 @@ const normalizePdfLinks = (text: string, apiBase: string): string => {
   const base = apiBase.replace(/\/$/, "");
   return text
     .replace(
-      /\]\(sandbox:\/documents\/((?:inv_|receivables_|payables_)[A-Za-z0-9_-]+\.pdf)\)/g,
+      /\]\(sandbox:\/documents\/((?:inv_|receivables_|payables_|generic_)[A-Za-z0-9_-]+\.pdf)\)/g,
       `](${base}/documents/$1)`
     )
     .replace(
-      /\]\(\/documents\/((?:inv_|receivables_|payables_)[A-Za-z0-9_-]+\.pdf)\)/g,
+      /\]\(\/documents\/((?:inv_|receivables_|payables_|generic_)[A-Za-z0-9_-]+\.pdf)\)/g,
       `](${base}/documents/$1)`
     );
 };
@@ -123,6 +124,7 @@ export default function Home() {
   const [dataStatus, setDataStatus] = useState<DataStatus>({
     receivable: null,
     payable: null,
+    stock_p1: null,
   });
   const [showDataTooltip, setShowDataTooltip] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(false);
@@ -199,6 +201,7 @@ export default function Home() {
         setDataStatus({
           receivable: data.receivable || null,
           payable: data.payable || null,
+          stock_p1: data.stock_p1 || null,
         });
       } catch { }
     }
@@ -408,6 +411,7 @@ export default function Home() {
       receivable: "Ask about customers, invoices, aging, salesmen...",
       payable: "Ask about suppliers, bills, payment vouchers...",
       sales_tax: "Ask about sales tax invoices, find by customer or date...",
+      stock_p1: "Ask about stock items, areas, movement, closing balances...",
     };
     return {
       title: "Finance Assistant",
@@ -807,7 +811,7 @@ export default function Home() {
   if (!user) return null;
 
   const atConvLimit = conversations.length >= MAX_CONVERSATIONS;
-  const hasAnyData = dataStatus.receivable || dataStatus.payable;
+  const hasAnyData = dataStatus.receivable || dataStatus.payable || dataStatus.stock_p1;
   const hasReceivableAgent = user?.agents?.includes("receivable");
   const hasPayableAgent = user?.agents?.includes("payable");
   const isLastAssistant = (msgs: Message[]) => msgs.length > 0 && msgs[msgs.length - 1].role === "assistant";
@@ -971,6 +975,8 @@ export default function Home() {
                         ? "Payables"
                         : agent === "sales_tax"
                           ? "Sales Tax"
+                          : agent === "stock_p1"
+                            ? "Stock Report - P1"
                           : agent}
                   </option>
                 ))}
@@ -1020,6 +1026,15 @@ export default function Home() {
                           <div>
                             <p className="text-xs text-white/50 leading-none mb-0.5">Payables</p>
                             <p className="text-xs text-white font-medium">{formatTimestamp(dataStatus.payable)}</p>
+                          </div>
+                        </div>
+                      )}
+                      {user?.agents?.includes("stock_p1") && dataStatus.stock_p1 && (
+                        <div className="flex items-start gap-2">
+                          <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0 mt-1" />
+                          <div>
+                            <p className="text-xs text-white/50 leading-none mb-0.5">Stock P1</p>
+                            <p className="text-xs text-white font-medium">{formatTimestamp(dataStatus.stock_p1)}</p>
                           </div>
                         </div>
                       )}

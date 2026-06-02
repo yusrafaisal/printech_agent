@@ -12,6 +12,7 @@ S# Environment variables — contains secrets
 # Timestamp files — auto-generated, not needed in repo
 last_updated.txt
 last_updated_payables.txt
+last_updated_stock_p1.txt
 phases.txt
 
 # PDF folders — generated/sample artifacts

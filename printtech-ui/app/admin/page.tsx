@@ -40,6 +40,7 @@ export default function AdminPage() {
     access_receivable: false,
     access_payable: false,
     access_sales_tax: false,
+    access_stock_p1: false,
   });
   const [userError, setUserError] = useState("");
   const [userSuccess, setUserSuccess] = useState("");
@@ -82,13 +83,14 @@ export default function AdminPage() {
     if (!userForm.password) return setUserError("Password is required.");
     if (userForm.password !== userForm.confirm_password)
       return setUserError("Passwords do not match.");
-    if (!userForm.access_receivable && !userForm.access_payable && !userForm.access_sales_tax)
+    if (!userForm.access_receivable && !userForm.access_payable && !userForm.access_sales_tax && !userForm.access_stock_p1)
       return setUserError("Please select at least one agent.");
 
     const agents: string[] = [];
     if (userForm.access_receivable) agents.push("receivable");
     if (userForm.access_payable) agents.push("payable");
     if (userForm.access_sales_tax) agents.push("sales_tax");
+    if (userForm.access_stock_p1) agents.push("stock_p1");
 
     setUserLoading(true);
     try {
@@ -133,6 +135,7 @@ export default function AdminPage() {
         access_receivable: false,
         access_payable: false,
         access_sales_tax: false,
+        access_stock_p1: false,
       });
     } catch {
       setUserError("Could not connect to server.");
@@ -473,10 +476,40 @@ export default function AdminPage() {
                   </div>
                 </label>
 
+                {/* Stock Report P1 */}
+                <label className={`flex items-center gap-3 p-3 rounded-xl border cursor-pointer transition-all ${
+                  userForm.access_stock_p1
+                    ? "border-amber-500/50 bg-amber-500/10"
+                    : "border-white/10 bg-white/5 hover:border-white/20"
+                }`}>
+                  <div className={`w-4 h-4 rounded border-2 flex items-center justify-center shrink-0 transition-all ${
+                    userForm.access_stock_p1 ? "border-amber-400 bg-amber-400" : "border-white/30"
+                  }`}>
+                    {userForm.access_stock_p1 && (
+                      <svg width="10" height="10" viewBox="0 0 12 12" fill="none">
+                        <path d="M2 6l3 3 5-5" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                    )}
+                  </div>
+                  <input
+                    type="checkbox"
+                    className="hidden"
+                    checked={userForm.access_stock_p1}
+                    onChange={(e) => {
+                      setUserForm((p) => ({ ...p, access_stock_p1: e.target.checked }));
+                      setUserError(""); setUserSuccess("");
+                    }}
+                  />
+                  <div>
+                    <p className="text-sm text-white font-medium">Stock Report — Plant 1</p>
+                    <p className="text-xs text-white/40">Item trial balance, stock movement, areas</p>
+                  </div>
+                </label>
+
               </div>
 
               {/* Access scope preview */}
-              {(userForm.access_receivable || userForm.access_payable || userForm.access_sales_tax) && (
+              {(userForm.access_receivable || userForm.access_payable || userForm.access_sales_tax || userForm.access_stock_p1) && (
                 <p className="text-xs text-white/40 mt-2 px-1">
                   Access will be set to:{" "}
                   <span className="text-white font-medium">
@@ -484,6 +517,7 @@ export default function AdminPage() {
                       userForm.access_receivable ? "Receivables" : null,
                       userForm.access_payable ? "Payables" : null,
                       userForm.access_sales_tax ? "Sales Tax" : null,
+                      userForm.access_stock_p1 ? "Stock P1" : null,
                     ].filter(Boolean).join(" + ")}
                   </span>
                 </p>

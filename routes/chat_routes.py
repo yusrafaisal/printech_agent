@@ -16,6 +16,7 @@ from auth import get_current_user
 from database import get_engine
 from config import MAX_CONVERSATIONS, MAX_MESSAGES_PER_CONVERSATION
 from tools.email import send_email, cancel_email, get_draft, capture_draft_from_llm_output
+from agents.stock_p1_agent import run_agent_stream as run_stock_p1_stream
 
 router = APIRouter(tags=["chat"])
 
@@ -30,7 +31,7 @@ _histories: dict = {}
 class ChatRequest(BaseModel):
     session_id: str
     message: str
-    agent_type: str = "receivable"   # receivable | payable | sales_tax
+    agent_type: str = "receivable"   # receivable | payable | sales_tax | stock_p1
     selected_tool: str | None = None  # "pdf" | "email" | None
 
 
@@ -115,6 +116,8 @@ def _get_agent(agent_type: str):
     elif agent_type == "sales_tax":
         from agents.sales_tax_agent import run_agent_stream
         return run_agent_stream
+    elif agent_type == "stock_p1":
+        return run_stock_p1_stream
     return None
 
 
@@ -139,7 +142,7 @@ async def chat_stream(req: ChatRequest, current_user: dict = Depends(get_current
     engine       = get_engine()
     user_id      = current_user["user_id"]
     session_key  = _session_key(user_id, req.session_id)
-    agents       = current_user.get("agents", ["receivable", "payable", "sales_tax"])
+    agents       = current_user.get("agents", ["receivable", "payable", "sales_tax", "stock_p1"])
 
     # Access check
     if not _check_agent_access(agents, req.agent_type):
@@ -258,6 +261,7 @@ async def last_updated():
     return {
         "receivable": _read_last_updated("last_updated.txt"),
         "payable": _read_last_updated("last_updated_payables.txt"),
+        "stock_p1": _read_last_updated("last_updated_stock_p1.txt"),
     }
 
 
@@ -357,14 +361,3 @@ async def clear_session(session_id: str, current_user: dict = Depends(get_curren
     session_key = _session_key(current_user["user_id"], session_id)
     _histories.pop(session_key, None)
     return {"status": "cleared"}
-
-
-# ── Utility ──
-
-@router.get("/last-updated")
-async def last_updated():
-    try:
-        with open("last_updated.txt") as f:
-            return {"last_updated": f.read().strip()}
-    except Exception:
-        return {"last_updated": "Unknown"}

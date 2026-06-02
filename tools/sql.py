@@ -7,6 +7,16 @@ and provides fuzzy name matching fallback.
 from sqlalchemy import text
 from database import get_engine
 
+
+def execute_sql(sql: str, params: dict = None) -> list[dict]:
+    """Execute a SQL query and return list of dicts."""
+    engine = get_engine()
+    with engine.connect() as conn:
+        result = conn.execute(text(sql), params or {})
+        columns = list(result.keys())
+        rows = result.fetchall()
+        return [dict(zip(columns, row)) for row in rows]
+
 # ── Column order enforced for invoice queries ──
 INVOICE_COLUMNS = [
     "invoice_no", "invoice_date", "gst_inv_no", "credit_days", "due_days",
@@ -17,7 +27,7 @@ INVOICE_COLUMNS = [
 RECEIVABLES_TABLE = "aging_receivables"
 PAYABLES_TABLE = "aging_payables"
 
-# ── Schema info injected into LLM system prompt ──
+# ── RECEIVABLES ──
 RECEIVABLES_SCHEMA = """
 TABLE: aging_receivables
 ROW TYPES (row_type column):
@@ -67,49 +77,6 @@ KEY RULES:
 10. NEVER sum without row_type filter.
 11. ILIKE for all name/text searches.
 """
-
-PAYABLES_SCHEMA = """
-TABLE: aging_payables
-ROW TYPES (row_type column):
-  - 'invoice'        → individual invoice line. line_label = pv_no
-  - 'advance'        → advance payments
-  - 'special_entry'  → other entries
-  - 'supplier_total' → supplier-level totals. line_label = 'Supplier Total'
-  - 'grand_total'    → company-wide total
-
-COLUMNS:
-  id, row_type, pv_no, bill_date (timestamp), bill_no, pv_date (timestamp),
-  credit_days, due_days, total_invoice_amount, remaining_amount, due_amount,
-  days_0_30, over_30_days, balance,
-  supplier_code, supplier_name, section_label, category, line_label,
-  days_1_7, days_8_14, days_15_21, days_21_28
-
-KEY RULES:
-1. ALWAYS filter row_type. Default for invoice queries: row_type = 'invoice'
-2. Name matching: REGEXP_REPLACE(supplier_name,'\\s+',' ','g') ILIKE '%name%'
-3. PLANT/DEPARTMENT filter via pv_no suffix:
-   - PT-1 → pv_no LIKE '%-1'
-   - PT-2 → pv_no LIKE '%-2'
-   - PT-3 → pv_no LIKE '%-3'
-4. OVERDUE: due_amount > 0 AND row_type = 'invoice'
-5. COMPLETE AGING: SELECT * FROM aging_payables WHERE supplier_name ILIKE '%name%' ORDER BY id ASC
-6. For invoice listing, select: pv_no, bill_date, bill_no, pv_date, credit_days, due_days,
-   total_invoice_amount, remaining_amount, due_amount, days_0_30, over_30_days, balance, row_type, line_label,
-   supplier_name
-7. NEVER sum without row_type filter.
-8. Dates as DD-Mon-YY. Numbers with commas.
-"""
-
-
-def execute_sql(sql: str, params: dict = None) -> list[dict]:
-    """Execute a SQL query and return list of dicts."""
-    engine = get_engine()
-    with engine.connect() as conn:
-        result = conn.execute(text(sql), params or {})
-        columns = list(result.keys())
-        rows = result.fetchall()
-        return [dict(zip(columns, row)) for row in rows]
-
 
 def fuzzy_name_search_receivables(name: str, limit: int = 5) -> list[dict]:
     """
@@ -210,6 +177,39 @@ def get_salesman_detailed_aging(salesman_name: str) -> list[dict]:
     """
     return execute_sql(sql, {"name": f"%{salesman_name}%"})
 
+# ── PAYABLES ──
+
+PAYABLES_SCHEMA = """
+TABLE: aging_payables
+ROW TYPES (row_type column):
+  - 'invoice'        → individual invoice line. line_label = pv_no
+  - 'advance'        → advance payments
+  - 'special_entry'  → other entries
+  - 'supplier_total' → supplier-level totals. line_label = 'Supplier Total'
+  - 'grand_total'    → company-wide total
+
+COLUMNS:
+  id, row_type, pv_no, bill_date (timestamp), bill_no, pv_date (timestamp),
+  credit_days, due_days, total_invoice_amount, remaining_amount, due_amount,
+  days_0_30, over_30_days, balance,
+  supplier_code, supplier_name, section_label, category, line_label,
+  days_1_7, days_8_14, days_15_21, days_21_28
+
+KEY RULES:
+1. ALWAYS filter row_type. Default for invoice queries: row_type = 'invoice'
+2. Name matching: REGEXP_REPLACE(supplier_name,'\\s+',' ','g') ILIKE '%name%'
+3. PLANT/DEPARTMENT filter via pv_no suffix:
+   - PT-1 → pv_no LIKE '%-1'
+   - PT-2 → pv_no LIKE '%-2'
+   - PT-3 → pv_no LIKE '%-3'
+4. OVERDUE: due_amount > 0 AND row_type = 'invoice'
+5. COMPLETE AGING: SELECT * FROM aging_payables WHERE supplier_name ILIKE '%name%' ORDER BY id ASC
+6. For invoice listing, select: pv_no, bill_date, bill_no, pv_date, credit_days, due_days,
+   total_invoice_amount, remaining_amount, due_amount, days_0_30, over_30_days, balance, row_type, line_label,
+   supplier_name
+7. NEVER sum without row_type filter.
+8. Dates as DD-Mon-YY. Numbers with commas.
+"""
 
 def get_complete_payables_detail() -> list[dict]:
   """All payable rows."""
@@ -243,3 +243,234 @@ def fuzzy_name_search_payables(name: str, limit: int = 5) -> list[dict]:
         LIMIT :limit
     """
     return execute_sql(sql, {"name": name, "limit": limit})
+
+
+# ── STOCK P1 ──────────────────────────────
+
+STOCK_P1_SCHEMA = """
+TABLE: stock_p1
+ROW TYPES (row_type column):
+  - 'item'        → individual stock line with full movement data
+  - 'area_total'  → total for each storage area (DO NOT use for item queries)
+  - 'grand_total' → company-wide total row
+
+COLUMNS:
+  id, row_type, item_code, item_description, grn_no, grn_date (timestamp),
+  days, opening, receipt, issue, closing,
+  area, item_group, sub_category
+
+KEY RULES:
+1. ALWAYS filter row_type = 'item' for item queries.
+2. Name matching: item_description ILIKE '%name%'
+3. Area matching: area ILIKE '%name%'
+4. Item group: item_group ILIKE '%name%'
+5. Sub-category: sub_category ILIKE '%name%'
+6. Dead/non-moving stock: closing > 0 AND receipt = 0 AND issue = 0 AND row_type = 'item'
+7. Fast-moving stock: issue > 0 AND row_type = 'item'
+8. Stock by area: GROUP BY area or WHERE area ILIKE '%name%'
+9. Days = number of days the item has been in stock since GRN date.
+10. For item listings, select:
+    item_code, item_description, grn_no, grn_date, days,
+    opening, receipt, issue, closing, area, item_group, sub_category
+11. Format numbers with commas. Dates as DD-Mon-YYYY.
+12. NEVER sum without row_type = 'item' filter.
+"""
+
+
+def fuzzy_name_search_stock_p1(name: str, limit: int = 5) -> list[dict]:
+    """
+    Fuzzy search on item_description and area for stock_p1.
+    Use as fallback when ILIKE returns 0 rows.
+    """
+    sql = """
+        SELECT DISTINCT item_description,
+               ROUND(similarity(lower(item_description), lower(:name))::numeric, 2) AS score
+        FROM stock_p1
+        WHERE similarity(lower(item_description), lower(:name)) > 0.1
+        ORDER BY score DESC
+        LIMIT :limit
+    """
+    results = execute_sql(sql, {"name": name, "limit": limit})
+    if not results:
+        # fallback: search area names
+        sql2 = """
+            SELECT DISTINCT area,
+                   ROUND(similarity(lower(area), lower(:name))::numeric, 2) AS score
+            FROM stock_p1
+            WHERE similarity(lower(area), lower(:name)) > 0.1
+            ORDER BY score DESC
+            LIMIT :limit
+        """
+        results = execute_sql(sql2, {"name": name, "limit": limit})
+    return results
+
+def get_stock_p1_detailed_by_area(filter_area: str = None) -> list[dict]:
+    """All item rows + area_total + grand_total, ordered by area then id.
+    If filter_area given, returns just that area's items + a computed total."""
+    if filter_area:
+        sql = """
+            SELECT row_type, item_code, item_description, grn_no, grn_date,
+                   days, opening, receipt, issue, closing, area, item_group, sub_category
+            FROM stock_p1
+            WHERE row_type IN ('item', 'area_total') AND area ILIKE :f
+            ORDER BY area, id ASC
+        """
+        return execute_sql(sql, {"f": f"%{filter_area}%"})
+    else:
+        sql = """
+            SELECT row_type, item_code, item_description, grn_no, grn_date,
+                   days, opening, receipt, issue, closing, area, item_group, sub_category
+            FROM stock_p1
+            WHERE row_type IN ('item', 'area_total', 'grand_total')
+            ORDER BY id ASC
+        """
+        return execute_sql(sql)
+
+
+def get_stock_p1_detailed_by_item_group(filter_group: str = None) -> list[dict]:
+    """All item rows grouped by item_group, with computed totals per group."""
+    if filter_group:
+        sql = """
+            SELECT row_type, item_code, item_description, grn_no, grn_date,
+                   days, opening, receipt, issue, closing, area, item_group, sub_category
+            FROM stock_p1
+            WHERE row_type = 'item' AND item_group ILIKE :f
+            ORDER BY item_group, id ASC
+        """
+        return execute_sql(sql, {"f": f"%{filter_group}%"})
+    else:
+        sql = """
+            SELECT row_type, item_code, item_description, grn_no, grn_date,
+                   days, opening, receipt, issue, closing, area, item_group, sub_category
+            FROM stock_p1
+            WHERE row_type = 'item'
+            ORDER BY item_group, id ASC
+        """
+        return execute_sql(sql)
+
+
+def get_stock_p1_detailed_by_sub_category(filter_sub: str = None) -> list[dict]:
+    """All item rows grouped by sub_category, with computed totals per group."""
+    if filter_sub:
+        sql = """
+            SELECT row_type, item_code, item_description, grn_no, grn_date,
+                   days, opening, receipt, issue, closing, area, item_group, sub_category
+            FROM stock_p1
+            WHERE row_type = 'item' AND sub_category ILIKE :f
+            ORDER BY sub_category, id ASC
+        """
+        return execute_sql(sql, {"f": f"%{filter_sub}%"})
+    else:
+        sql = """
+            SELECT row_type, item_code, item_description, grn_no, grn_date,
+                   days, opening, receipt, issue, closing, area, item_group, sub_category
+            FROM stock_p1
+            WHERE row_type = 'item'
+            ORDER BY sub_category, id ASC
+        """
+        return execute_sql(sql)
+
+
+def get_stock_p1_summary_by_area(filter_area: str = None) -> list[dict]:
+    """Area totals only (no item rows). Computes totals from item rows grouped by area."""
+    if filter_area:
+        sql = """
+            SELECT 'area_total' as row_type, NULL as item_code,
+                   area as item_description, NULL as grn_no, NULL as grn_date,
+                   NULL as days,
+                   SUM(opening) as opening, SUM(receipt) as receipt,
+                   SUM(issue) as issue, SUM(closing) as closing,
+                   area, NULL as item_group, NULL as sub_category
+            FROM stock_p1
+            WHERE row_type = 'item' AND area ILIKE :f
+            GROUP BY area ORDER BY area
+        """
+        return execute_sql(sql, {"f": f"%{filter_area}%"})
+    else:
+        sql = """
+            SELECT 'area_total' as row_type, NULL as item_code,
+                   area as item_description, NULL as grn_no, NULL as grn_date,
+                   NULL as days,
+                   SUM(opening) as opening, SUM(receipt) as receipt,
+                   SUM(issue) as issue, SUM(closing) as closing,
+                   area, NULL as item_group, NULL as sub_category
+            FROM stock_p1
+            WHERE row_type = 'item'
+            GROUP BY area ORDER BY area
+        """
+        return execute_sql(sql)
+
+
+def get_stock_p1_summary_by_item_group(filter_group: str = None) -> list[dict]:
+    """Item group totals only."""
+    if filter_group:
+        sql = """
+            SELECT 'area_total' as row_type, NULL as item_code,
+                   item_group as item_description, NULL as grn_no, NULL as grn_date,
+                   NULL as days,
+                   SUM(opening) as opening, SUM(receipt) as receipt,
+                   SUM(issue) as issue, SUM(closing) as closing,
+                   NULL as area, item_group, NULL as sub_category
+            FROM stock_p1
+            WHERE row_type = 'item' AND item_group ILIKE :f
+            GROUP BY item_group ORDER BY item_group
+        """
+        return execute_sql(sql, {"f": f"%{filter_group}%"})
+    else:
+        sql = """
+            SELECT 'area_total' as row_type, NULL as item_code,
+                   item_group as item_description, NULL as grn_no, NULL as grn_date,
+                   NULL as days,
+                   SUM(opening) as opening, SUM(receipt) as receipt,
+                   SUM(issue) as issue, SUM(closing) as closing,
+                   NULL as area, item_group, NULL as sub_category
+            FROM stock_p1
+            WHERE row_type = 'item'
+            GROUP BY item_group ORDER BY item_group
+        """
+        return execute_sql(sql)
+
+
+def get_stock_p1_summary_by_sub_category(filter_sub: str = None) -> list[dict]:
+    """Sub-category totals only."""
+    if filter_sub:
+        sql = """
+            SELECT 'area_total' as row_type, NULL as item_code,
+                   sub_category as item_description, NULL as grn_no, NULL as grn_date,
+                   NULL as days,
+                   SUM(opening) as opening, SUM(receipt) as receipt,
+                   SUM(issue) as issue, SUM(closing) as closing,
+                   NULL as area, NULL as item_group, sub_category
+            FROM stock_p1
+            WHERE row_type = 'item' AND sub_category ILIKE :f
+            GROUP BY sub_category ORDER BY sub_category
+        """
+        return execute_sql(sql, {"f": f"%{filter_sub}%"})
+    else:
+        sql = """
+            SELECT 'area_total' as row_type, NULL as item_code,
+                   sub_category as item_description, NULL as grn_no, NULL as grn_date,
+                   NULL as days,
+                   SUM(opening) as opening, SUM(receipt) as receipt,
+                   SUM(issue) as issue, SUM(closing) as closing,
+                   NULL as area, NULL as item_group, sub_category
+            FROM stock_p1
+            WHERE row_type = 'item'
+            GROUP BY sub_category ORDER BY sub_category
+        """
+        return execute_sql(sql)
+
+
+def get_stock_p1_grand_total() -> dict:
+    """Single grand total row across all items."""
+    sql = """
+        SELECT 'grand_total' as row_type, NULL as item_code,
+               'Grand Total' as item_description, NULL as grn_no, NULL as grn_date,
+               NULL as days,
+               SUM(opening) as opening, SUM(receipt) as receipt,
+               SUM(issue) as issue, SUM(closing) as closing,
+               NULL as area, NULL as item_group, NULL as sub_category
+        FROM stock_p1 WHERE row_type = 'item'
+    """
+    rows = execute_sql(sql)
+    return rows[0] if rows else {}

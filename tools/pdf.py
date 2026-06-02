@@ -1193,6 +1193,402 @@ def generate_payables_summary_pdf(rows: list) -> tuple[str, str, str]:
     doc.build(elements)
     return filepath, filename, _make_url(filename)
 
+# ── STOCK P1 ──────────────────
+# ERP-style Item Trial Balance columns
+STOCK_P1_COL_WIDTHS = [18*mm, 52*mm, 20*mm, 20*mm, 10*mm, 20*mm, 20*mm, 20*mm, 20*mm]
+STOCK_P1_HEADERS    = ["Item Code", "Item Description", "GRN No.", "GRN Date", "Days",
+                        "Opening", "Receipt", "Issue", "Closing"]
+STOCK_P1_NUM_COLS   = [4, 5, 6, 7, 8]   # Days + numeric columns → right-align
+
+
+def _fmt_qty(val):
+    """Format stock quantity: blank for None/0, 2 decimal places otherwise."""
+    if val is None:
+        return ""
+    try:
+        f = float(val)
+        return f"{f:,.2f}"
+    except Exception:
+        return str(val)
+
+
+def _fmt_date_long(val):
+    """Format date as DD/MM/YYYY to match ERP PDF style."""
+    if val is None:
+        return ""
+    if hasattr(val, "strftime"):
+        return val.strftime("%d/%m/%Y")
+    s = str(val).strip().split(" ")[0].split("T")[0]
+    try:
+        return datetime.strptime(s, "%Y-%m-%d").strftime("%d/%m/%Y")
+    except Exception:
+        return s
+
+
+def _build_stock_header(styles, report_date: str, group_by: str = "area") -> list:
+    group_label = {
+        "area": "Area Wise : Quantitative",
+        "item_group": "Item Group Wise : Quantitative",
+        "sub_category": "Sub Category Wise : Quantitative",
+    }.get(group_by, "Area Wise : Quantitative")
+
+    bold_right = ParagraphStyle("br", fontName="Helvetica-Bold", fontSize=8, alignment=2)
+    company_style = ParagraphStyle("co", fontName="Helvetica-Bold", fontSize=12, textColor=colors.HexColor("#1F3166"))
+    subtitle_style = ParagraphStyle("su", fontName="Helvetica", fontSize=8)
+
+    top = Table([[
+        Table([
+            [Paragraph("PRINTECH PACKAGES (Pvt.) Ltd.", company_style)],
+            [Paragraph("ITEM TRIAL BALANCE", subtitle_style)],
+        ], colWidths=[110*mm], style=[
+            ("TOPPADDING", (0,0), (-1,-1), 0),
+            ("BOTTOMPADDING", (0,0), (-1,-1), 1),
+        ]),
+        Table([
+            [Paragraph(f"From  {report_date}  To  {report_date}", bold_right)],
+            [Paragraph("Quantity in Unit", bold_right)],
+            [Paragraph(group_label, bold_right)],
+            [Paragraph("Include Un-Posted Entries", bold_right)],
+        ], colWidths=[70*mm], style=[
+            ("TOPPADDING", (0,0), (-1,-1), 0),
+            ("BOTTOMPADDING", (0,0), (-1,-1), 1),
+            ("ALIGN", (0,0), (-1,-1), "RIGHT"),
+        ]),
+    ]], colWidths=[110*mm, 70*mm])
+    top.setStyle(TableStyle([
+        ("VALIGN",        (0,0), (-1,-1), "TOP"),
+        ("TOPPADDING",    (0,0), (-1,-1), 0),
+        ("BOTTOMPADDING", (0,0), (-1,-1), 0),
+        ("LEFTPADDING",   (0,0), (-1,-1), 0),
+        ("RIGHTPADDING",  (0,0), (-1,-1), 0),
+    ]))
+    return [top, Spacer(1, 4*mm)]
+
+
+def _stock_col_header(styles):
+    """Render the column header row matching ERP style."""
+    t = Table([STOCK_P1_HEADERS], colWidths=STOCK_P1_COL_WIDTHS, repeatRows=1)
+    t.setStyle(TableStyle([
+        ("FONTNAME",      (0,0), (-1,-1), "Helvetica-Bold"),
+        ("FONTSIZE",      (0,0), (-1,-1), 8),
+        ("VALIGN",        (0,0), (-1,-1), "MIDDLE"),
+        ("BACKGROUND",    (0,0), (-1,-1), WHITE),
+        ("LINEABOVE",     (0,0), (-1,-1), 0.8, BLACK),
+        ("LINEBELOW",     (0,0), (-1,-1), 0.8, BLACK),
+        ("TOPPADDING",    (0,0), (-1,-1), 3),
+        ("BOTTOMPADDING", (0,0), (-1,-1), 3),
+        ("LEFTPADDING",   (0,0), (-1,-1), 3),
+        ("RIGHTPADDING",  (0,0), (-1,-1), 3),
+        ("ALIGN",         (0,0), (3,0), "LEFT"),
+        ("ALIGN",         (4,0), (-1,0), "RIGHT"),
+    ]))
+    return t
+
+
+def _draw_stock_footer(canvas, _doc):
+    canvas.saveState()
+    now = datetime.now()
+    footer_text = (
+        f"System : Inventory System 2018-2019  |  User : Administrator  |  "
+        f"Time Stamp : {now.strftime('%d-%b-%Y  %H:%M:%S')}  |  Machine : PTP-ERP-APP"
+    )
+    canvas.setFont("Helvetica", 6.5)
+    canvas.setStrokeColor(MID_GRAY)
+    canvas.setLineWidth(0.5)
+    y = _doc.bottomMargin - 4 * mm
+    canvas.line(_doc.leftMargin, y + 3*mm, _doc.pagesize[0] - _doc.rightMargin, y + 3*mm)
+    canvas.drawString(_doc.leftMargin, y, footer_text)
+    canvas.restoreState()
+
+# ── REPLACE generate_stock_p1_pdf in tools/pdf.py with this version ──────────
+# (keep all the constants and helpers above it unchanged)
+
+def generate_stock_p1_pdf(
+    rows: list,
+    report_date: str = None,
+    group_by: str = "area",   # "area" | "item_group" | "sub_category"
+    is_summary: bool = False,
+) -> tuple[str, str, str]:
+    """
+    ERP-style Item Trial Balance PDF for Plant 1.
+
+    Args:
+        rows:        list of dicts from stock_p1 SQL functions
+        report_date: "DD/MM/YYYY" string (defaults to today)
+        group_by:    "area" | "item_group" | "sub_category"
+        is_summary:  True = only show group totals, False = show item rows + totals
+    Returns:
+        (filepath, filename, url)
+    """
+    filename  = f"stock_p1_{str(uuid.uuid4())[:8]}.pdf"
+    doc, filepath = _new_doc(filename)
+    doc.pagesize = A4
+    doc.leftMargin = 15 * mm
+    doc.rightMargin = 15 * mm
+    doc.topMargin = 15 * mm
+    doc.bottomMargin = 15 * mm
+    styles    = _styles()
+    now       = datetime.now()
+    rep_date  = report_date or now.strftime("%d/%m/%Y")
+
+    header_flowables = _build_stock_header(styles, rep_date, group_by=group_by)
+    doc.topMargin = 38 * mm
+
+    def _draw_stock_header(canvas, _doc):
+        canvas.saveState()
+        y = _doc.pagesize[1] - 12 * mm
+        w = _doc.pagesize[0] - _doc.leftMargin - _doc.rightMargin
+        for flowable in header_flowables:
+            _, h = flowable.wrap(w, _doc.pagesize[1])
+            y -= h
+            flowable.drawOn(canvas, _doc.leftMargin, y)
+        canvas.restoreState()
+
+    # ── Group key function ──
+    def _group_key(row):
+        if group_by == "item_group":
+            return str(row.get("item_group") or "")
+        elif group_by == "sub_category":
+            return str(row.get("sub_category") or "")
+        else:
+            # area — handle both item rows and area_total rows
+            return str(row.get("area") or
+                       str(row.get("item_description", "")).replace("Total - ", "").strip())
+
+    def _safe_float(v):
+        try: return float(v) if v is not None else 0.0
+        except: return 0.0
+
+    # ── Separate item rows from pre-computed totals/grand_total ──
+    item_rows   = [r for r in rows if str(r.get("row_type","")) == "item"]
+    total_rows  = [r for r in rows if str(r.get("row_type","")) == "area_total"]
+    grand_rows  = [r for r in rows if str(r.get("row_type","")) == "grand_total"]
+
+    # For detailed queries from sql functions, total_rows won't exist — compute them
+    # For summary queries, item_rows won't exist — use total_rows directly
+
+    elements = []
+    table_data  = [STOCK_P1_HEADERS]
+    s_grp_hdrs  = []   # group header label rows
+    s_totals    = []   # group total rows
+    s_grand     = []   # grand total row
+    s_dashed    = []   # dashed separator rows (item rows)
+
+    if is_summary:
+        # Use pre-computed total_rows from summary SQL functions
+        source = total_rows if total_rows else rows
+        gt_opening = gt_receipt = gt_issue = gt_closing = 0.0
+
+        for row in source:
+            grp = _group_key(row)
+            # Group header
+            idx = len(table_data)
+            s_grp_hdrs.append(idx)
+            table_data.append([grp, "", "", "", "", "", "", "", ""])
+            # Total row
+            idx = len(table_data)
+            s_totals.append(idx)
+            o = _safe_float(row.get("opening"))
+            r = _safe_float(row.get("receipt"))
+            i = _safe_float(row.get("issue"))
+            c = _safe_float(row.get("closing"))
+            gt_opening += o; gt_receipt += r; gt_issue += i; gt_closing += c
+            table_data.append([
+                "", "", "", "Total", "",
+                _fmt_qty(o), _fmt_qty(r), _fmt_qty(i), _fmt_qty(c),
+            ])
+
+        # Grand total
+        if grand_rows:
+            gr = grand_rows[0]
+            idx = len(table_data)
+            s_grand.append(idx)
+            table_data.append([
+                "", "", "", "Grand Total", "",
+                _fmt_qty(gr.get("opening")), _fmt_qty(gr.get("receipt")),
+                _fmt_qty(gr.get("issue")),   _fmt_qty(gr.get("closing")),
+            ])
+        else:
+            idx = len(table_data)
+            s_grand.append(idx)
+            table_data.append([
+                "", "", "", "Grand Total", "",
+                _fmt_qty(gt_opening), _fmt_qty(gt_receipt),
+                _fmt_qty(gt_issue),   _fmt_qty(gt_closing),
+            ])
+
+    else:
+        # Detailed: group item_rows by group_by key, compute totals per group
+        from itertools import groupby as _groupby
+
+        # If rows already have area_total/grand_total rows mixed in (complete report)
+        # use them as-is; otherwise group item_rows ourselves
+        if total_rows:
+            # Complete report path — rows already sorted by id with area_totals embedded
+            current_grp = None
+            for row in rows:
+                rt = str(row.get("row_type", ""))
+                grp = _group_key(row)
+
+                if rt == "item":
+                    if grp != current_grp:
+                        current_grp = grp
+                        idx = len(table_data)
+                        s_grp_hdrs.append(idx)
+                        table_data.append([grp, "", "", "", "", "", "", "", ""])
+                    idx = len(table_data)
+                    s_dashed.append(idx)
+                    table_data.append([
+                        str(row.get("item_code") or ""),
+                        str(row.get("item_description") or ""),
+                        str(row.get("grn_no") or ""),
+                        _fmt_date_long(row.get("grn_date")),
+                        _int_or_blank(row.get("days")),
+                        _fmt_qty(row.get("opening")),
+                        _fmt_qty(row.get("receipt")),
+                        _fmt_qty(row.get("issue")),
+                        _fmt_qty(row.get("closing")),
+                    ])
+                elif rt == "area_total":
+                    area_name = str(row.get("item_description", "")).replace("Total - ", "").strip()
+                    if area_name and area_name != current_grp:
+                        current_grp = area_name
+                        idx = len(table_data)
+                        s_grp_hdrs.append(idx)
+                        table_data.append([area_name, "", "", "", "", "", "", "", ""])
+                    idx = len(table_data)
+                    s_totals.append(idx)
+                    table_data.append([
+                        "", "", "", "Total", "",
+                        _fmt_qty(row.get("opening")), _fmt_qty(row.get("receipt")),
+                        _fmt_qty(row.get("issue")),   _fmt_qty(row.get("closing")),
+                    ])
+                elif rt == "grand_total":
+                    idx = len(table_data)
+                    s_grand.append(idx)
+                    table_data.append([
+                        "", "", "", "Grand Total", "",
+                        _fmt_qty(row.get("opening")), _fmt_qty(row.get("receipt")),
+                        _fmt_qty(row.get("issue")),   _fmt_qty(row.get("closing")),
+                    ])
+        else:
+            # Filtered/grouped detailed — compute totals ourselves
+            gt_opening = gt_receipt = gt_issue = gt_closing = 0.0
+            sorted_items = sorted(item_rows, key=_group_key)
+
+            for grp_name, grp_items in _groupby(sorted_items, key=_group_key):
+                grp_list = list(grp_items)
+                # Group header
+                idx = len(table_data)
+                s_grp_hdrs.append(idx)
+                table_data.append([grp_name, "", "", "", "", "", "", "", ""])
+
+                g_o = g_r = g_i = g_c = 0.0
+                for row in grp_list:
+                    idx = len(table_data)
+                    s_dashed.append(idx)
+                    table_data.append([
+                        str(row.get("item_code") or ""),
+                        str(row.get("item_description") or ""),
+                        str(row.get("grn_no") or ""),
+                        _fmt_date_long(row.get("grn_date")),
+                        _int_or_blank(row.get("days")),
+                        _fmt_qty(row.get("opening")),
+                        _fmt_qty(row.get("receipt")),
+                        _fmt_qty(row.get("issue")),
+                        _fmt_qty(row.get("closing")),
+                    ])
+                    g_o += _safe_float(row.get("opening"))
+                    g_r += _safe_float(row.get("receipt"))
+                    g_i += _safe_float(row.get("issue"))
+                    g_c += _safe_float(row.get("closing"))
+
+                # Group total
+                idx = len(table_data)
+                s_totals.append(idx)
+                table_data.append([
+                    "", "", "", "Total", "",
+                    _fmt_qty(g_o), _fmt_qty(g_r), _fmt_qty(g_i), _fmt_qty(g_c),
+                ])
+                gt_opening += g_o; gt_receipt += g_r
+                gt_issue   += g_i; gt_closing += g_c
+
+            # Grand total
+            idx = len(table_data)
+            s_grand.append(idx)
+            table_data.append([
+                "", "", "", "Grand Total", "",
+                _fmt_qty(gt_opening), _fmt_qty(gt_receipt),
+                _fmt_qty(gt_issue),   _fmt_qty(gt_closing),
+            ])
+
+    if not table_data:
+        raise ValueError("No stock data to render.")
+
+    t = Table(table_data, colWidths=STOCK_P1_COL_WIDTHS, repeatRows=1)
+    cmds = [
+        ("FONTNAME",      (0,0), (-1,-1), "Helvetica"),
+        ("FONTSIZE",      (0,0), (-1,-1), 7),
+        ("VALIGN",        (0,0), (-1,-1), "MIDDLE"),
+        ("TOPPADDING",    (0,0), (-1,-1), 2),
+        ("BOTTOMPADDING", (0,0), (-1,-1), 2),
+        ("LEFTPADDING",   (0,0), (-1,-1), 3),
+        ("RIGHTPADDING",  (0,0), (-1,-1), 3),
+        *[("ALIGN", (col, 0), (col, -1), "RIGHT") for col in STOCK_P1_NUM_COLS],
+        *[("ALIGN", (col, 0), (col, -1), "LEFT")  for col in [0, 1, 2, 3]],
+        ("LINEABOVE",     (0,0), (-1,0), 0.8, BLACK),
+        ("LINEBELOW",     (0,0), (-1,0), 0.8, BLACK),
+        ("ALIGN",         (0,0), (3,0), "LEFT"),
+        ("ALIGN",         (4,0), (-1,0), "RIGHT"),
+        ("BACKGROUND",    (0,0), (-1,0), WHITE),
+        ("FONTNAME",      (0,0), (-1,0), "Helvetica-Bold"),
+        ("FONTSIZE",      (0,0), (-1,0), 8),
+        ("TOPPADDING",    (0,0), (-1,0), 3),
+        ("BOTTOMPADDING", (0,0), (-1,0), 3),
+    ]
+    for r in s_grp_hdrs:
+        cmds += [
+            ("SPAN",          (0, r), (-1, r)),
+            ("FONTNAME",      (0, r), (-1, r), "Helvetica-Bold"),
+            ("FONTSIZE",      (0, r), (-1, r), 8),
+            ("TEXTCOLOR",     (0, r), (-1, r), BLACK),
+            ("TOPPADDING",    (0, r), (-1, r), 5),
+            ("BOTTOMPADDING", (0, r), (-1, r), 3),
+            ("LINEBELOW",     (0, r), (-1, r), 0, WHITE),
+        ]
+    for r in s_dashed:
+        cmds.append(("LINEBELOW", (0, r), (-1, r), 0.4, colors.HexColor("#aaaaaa"), None, (2, 2)))
+    for r in s_totals:
+        cmds += [
+            ("FONTNAME",      (0, r), (-1, r), "Helvetica-Bold"),
+            ("ALIGN",         (3, r), (3, r),  "RIGHT"),
+            ("LINEABOVE",     (5, r), (-1, r), 0.6, BLACK),
+            ("LINEBELOW",     (5, r), (-1, r), 0.6, BLACK),
+            ("TOPPADDING",    (0, r), (-1, r), 3),
+            ("BOTTOMPADDING", (0, r), (-1, r), 3),
+        ]
+    for r in s_grand:
+        cmds += [
+            ("FONTNAME",      (0, r), (-1, r), "Helvetica-Bold"),
+            ("FONTSIZE",      (0, r), (-1, r), 8),
+            ("ALIGN",         (3, r), (3, r),  "RIGHT"),
+            ("LINEABOVE",     (5, r), (-1, r), 1.0, BLACK),
+            ("LINEBELOW",     (5, r), (-1, r), 1.0, BLACK),
+            ("TOPPADDING",    (0, r), (-1, r), 4),
+            ("BOTTOMPADDING", (0, r), (-1, r), 4),
+        ]
+    t.setStyle(TableStyle(cmds))
+    elements.append(t)
+    def _first_page(canvas, _doc):
+        _draw_stock_header(canvas, _doc)
+        _draw_stock_footer(canvas, _doc)
+
+    def _later_pages(canvas, _doc):
+        _draw_stock_header(canvas, _doc)
+        _draw_stock_footer(canvas, _doc)
+
+    doc.build(elements, onFirstPage=_first_page, onLaterPages=_later_pages)
+    return filepath, filename, _make_url(filename)
 
 # ── Utilities ──
 
