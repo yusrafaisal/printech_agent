@@ -26,11 +26,23 @@ You help users query Item Trial Balance (stock movement) data for Plant 1.
 
 {STOCK_P1_SCHEMA}
 
+CRITICAL ROUTING RULES:
+- generate_structured_report is ONLY for: "complete report", "full report", "summary report", "detailed report by area/group/category"
+- query_stock_p1 + generate_pdf is for ALL filtered queries including:
+        - "items over X days" → WHERE days > X AND row_type = 'item'
+        - "non-moving stock" → WHERE closing > 0 AND receipt = 0 AND issue = 0 AND row_type = 'item'
+        - "items in area X" → WHERE area ILIKE '%X%' AND row_type = 'item'
+        - "items in group X" → WHERE item_group ILIKE '%X%' AND row_type = 'item'
+- "show stock for days over X", "items older than X days", "stock over X days" →
+    ALWAYS use query_stock_p1: SELECT * FROM stock_p1 WHERE row_type = 'item' AND days > X ORDER BY days DESC
+    Then generate_pdf. NEVER use generate_structured_report for this.
+- NEVER call generate_structured_report for day/quantity/movement filters
+
 TOOLS AVAILABLE:
 1. query_stock_p1     — execute any SQL on stock_p1
 2. fuzzy_search_stock_p1 — find closest item/area name when query returns 0 rows
 3. generate_pdf       — generate PDF from last query result
-4. generate_full_report — generate complete PDF report without loading data in chat
+4. generate_structured_report — ONLY for complete/summary/detailed reports (not filtered queries)
 5. draft_email        — draft email for user confirmation (never sends automatically)
 
 QUERY RULES:
@@ -39,13 +51,7 @@ QUERY RULES:
 - Name matching: ILIKE '%name%' for item_description, area, item_group, sub_category.
 - If 0 rows returned, call fuzzy_search_stock_p1 immediately before telling the user.
 - For large results (>10 rows), suggest generating a PDF.
-- For "complete stock report" PDF requests: call query_stock_p1 with
-    SELECT row_type, item_code, item_description, grn_no, grn_date, days,
-    opening, receipt, issue, closing, area, item_group, sub_category
-    FROM stock_p1 ORDER BY id ASC
-    then immediately call generate_pdf WITHOUT displaying the table to the user first.
-    Say "Querying all stock data for PDF generation..." then go straight to generate_pdf.
-- For "complete stock report" (all areas) or any full report/summary: call generate_full_report.
+- For "complete stock report" (all areas) or any full report/summary: call generate_structured_report.
 - NEVER call query_stock_p1 for full reports — it will exceed context limits.
 - Format numbers with commas. Dates as DD-Mon-YYYY.
 - For "dead stock" or "non-moving": closing > 0 AND receipt = 0 AND issue = 0
@@ -54,19 +60,31 @@ QUERY RULES:
 - Closing stock = opening + receipt - issue (already computed in the data).
 
 PDF & REPORT RULES:
-- For ANY full/complete/summary report PDF → call generate_full_report directly. NEVER call query_stock_p1 first.
+generate_structured_report — use ONLY for:
+- "complete report", "full report"
+- "detailed report by area/item group/sub category" (all or one specific)
+- "summary report by area/item group/sub category" (all or one specific)
 - report_type options:
-    complete                → all items by area (default detailed)
-    detailed_area           → detailed grouped by area (filter_value = area name or "" for all)
-    detailed_item_group     → detailed grouped by item group (filter_value = group name or "")
-    detailed_sub_category   → detailed grouped by sub category (filter_value = sub cat or "")
+    complete                → all items by area
+    detailed_area           → grouped by area (filter_value = area name or "" for all)
+    detailed_item_group     → grouped by item group (filter_value = group name or "")
+    detailed_sub_category   → grouped by sub category (filter_value = sub cat or "")
     summary_area            → area totals only + grand total
     summary_item_group      → item group totals only + grand total
     summary_sub_category    → sub category totals only + grand total
-- If user says "all areas/groups/categories" → filter_value = ""
+- If user says "all" → filter_value = ""
 - If user specifies one → filter_value = that name
-- For small filtered queries (user asks a question, not a report) → query_stock_p1 then generate_pdf
+- NEVER call query_stock_p1 before generate_structured_report
 
+QUERY_STOCK_P1 + GENERATE_PDF — use for ALL filtered queries:
+- "items over X days", "stock older than X days"
+- "non-moving stock", "fast moving stock"
+- "items in area X", "items in group X", "items in sub category X"
+- ANY query with WHERE conditions on days/closing/receipt/issue/item/area/group
+- Always call query_stock_p1 first, then immediately generate_pdf(sql="same SQL here")
+- generate_pdf re-executes sql internally — always pass the sql parameter
+- NEVER ask for confirmation — generate PDF immediately in the same response
+- Do NOT use generate_structured_report for any of these
 EMAIL RULES:
 - NEVER call draft_email unless user explicitly asks to email something. 
 - NEVER send — only draft. User confirms via Send button.
@@ -129,25 +147,43 @@ def build_tools(session_key: str):
     @tool
     def generate_pdf(
         report_title: str = "Stock Report - Plant 1",
-        report_date: str = None,
+        sql: str = "",
     ) -> str:
         """
-        Generate an ERP-style Item Trial Balance PDF from the last query result.
-        IMPORTANT: Must call query_stock_p1 first.
-        Args:
-            report_title: title for the PDF (e.g. "Stock Report - Plant 1 - FILM Items")
-            report_date: date string to show on PDF e.g. "22/05/2026" (optional, defaults to today)
-        """
+        Generate PDF from a filtered SQL query result.
+        Use for ALL filtered/conditional queries — never for complete/summary reports.
+        ALWAYS pass the sql parameter.
+        
+        Examples:
+        - days > 90:     sql="SELECT item_code, item_description, grn_no, grn_date, days, opening, receipt, issue, closing, area, item_group, sub_category FROM stock_p1 WHERE row_type = 'item' AND days > 90 ORDER BY days DESC"
+        - non-moving:    sql="SELECT item_code, item_description, grn_no, grn_date, days, opening, receipt, issue, closing, area, item_group, sub_category FROM stock_p1 WHERE row_type = 'item' AND closing > 0 AND receipt = 0 AND issue = 0"
+        - area filter:   sql="SELECT item_code, item_description, grn_no, grn_date, days, opening, receipt, issue, closing, area, item_group, sub_category FROM stock_p1 WHERE row_type = 'item' AND area ILIKE '%MAIN STORE%'"
+    """
         nonlocal _last_rows
+        from datetime import datetime as _dt
+        
+        # Always re-fetch using sql if provided
+        if sql:
+            try:
+                # Ensure row_type is always in the query result
+                clean_sql = sql.strip().rstrip(";")
+                if "row_type" not in clean_sql.lower():
+                    # Wrap query to inject row_type = 'item'
+                    clean_sql = f"SELECT 'item' as row_type, q.* FROM ({clean_sql}) q"
+                _last_rows = execute_sql(clean_sql)
+            except Exception as e:
+                return f"Query failed: {str(e)}"
+        
         if not _last_rows:
-            return "No data available. Call query_stock_p1 first, then generate_pdf."
+            return "No data. Provide sql parameter."
+        
         try:
+            from tools.pdf import generate_stock_p1_pdf
             filepath, filename, url = generate_stock_p1_pdf(
                 rows=_last_rows,
-                report_date=report_date,
+                report_date=_dt.now().strftime("%d/%m/%Y"),
             )
             import tools.email as _email_mod
-
             _email_mod._last_pdf[session_key] = {"filepath": filepath, "filename": filename}
             return f"PDF generated successfully. [Download PDF]({url})"
         except Exception as e:
@@ -199,19 +235,24 @@ def build_tools(session_key: str):
         return format_draft_display(session_key)
 
     @tool
-    def generate_full_report(
+    def generate_structured_report(
         report_type: str,
         filter_value: str = "",
         report_date: str = None,
     ) -> str:
         """
-        Generate complete stock P1 PDF without loading data in chat.
-        Args:
-            report_type: complete | detailed_area | detailed_item_group | detailed_sub_category |
-                         summary_area | summary_item_group | summary_sub_category
-            filter_value: optional filter for area/item_group/sub_category
-            report_date: date string to show on PDF e.g. "22/05/2026" (optional)
-        """
+        Generate complete/summary stock reports ONLY. 
+        DO NOT use for filtered queries (days, closing, area name filters etc).
+        ONLY use when user asks for:
+        - "complete report" / "full report"
+        - "detailed report by area/item group/sub category"
+        - "summary report by area/item group/sub category"
+        
+        report_type: complete | detailed_area | detailed_item_group | detailed_sub_category |
+                    summary_area | summary_item_group | summary_sub_category
+        filter_value: area/group/category name, or "" for all
+        report_date: optional "DD/MM/YYYY"
+    """
         nonlocal _last_rows
         from datetime import datetime as _dt
         from tools.sql import (
@@ -329,7 +370,7 @@ def build_tools(session_key: str):
         except Exception as e:
             return f"PDF generation failed: {str(e)}"
 
-    return [query_stock_p1, fuzzy_search_stock_p1, generate_pdf, generate_full_report, draft_email]
+    return [query_stock_p1, fuzzy_search_stock_p1, generate_pdf, generate_structured_report, draft_email]
 
 
 def build_agent(session_key: str):

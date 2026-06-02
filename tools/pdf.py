@@ -1364,6 +1364,11 @@ def generate_stock_p1_pdf(
     total_rows  = [r for r in rows if str(r.get("row_type","")) == "area_total"]
     grand_rows  = [r for r in rows if str(r.get("row_type","")) == "grand_total"]
 
+    # If no row_type classification matched — rows came from a filtered query
+    # without row_type in SELECT. Treat all as item rows.
+    if not item_rows and not total_rows and not grand_rows:
+        item_rows = rows
+
     # For detailed queries from sql functions, total_rows won't exist — compute them
     # For summary queries, item_rows won't exist — use total_rows directly
 
