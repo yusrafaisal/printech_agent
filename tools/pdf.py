@@ -1300,8 +1300,10 @@ def _draw_stock_footer(canvas, _doc):
     canvas.drawString(_doc.leftMargin, y, footer_text)
     canvas.restoreState()
 
-# ── REPLACE generate_stock_p1_pdf in tools/pdf.py with this version ──────────
-# (keep all the constants and helpers above it unchanged)
+from reportlab.platypus import Paragraph as P
+from reportlab.lib.styles import ParagraphStyle
+wrap_style = ParagraphStyle("wrap", fontName="Helvetica", fontSize=7, leading=8)
+wrap_bold  = ParagraphStyle("wrapb", fontName="Helvetica-Bold", fontSize=7, leading=8)
 
 def generate_stock_p1_pdf(
     rows: list,
@@ -1445,8 +1447,8 @@ def generate_stock_p1_pdf(
                     s_dashed.append(idx)
                     table_data.append([
                         str(row.get("item_code") or ""),
-                        str(row.get("item_description") or ""),
-                        str(row.get("grn_no") or ""),
+                        P(str(row.get("item_description") or ""), wrap_style),
+P(str(row.get("grn_no") or ""), wrap_style),
                         _fmt_date_long(row.get("grn_date")),
                         _int_or_blank(row.get("days")),
                         _fmt_qty(row.get("opening")),
@@ -1486,7 +1488,7 @@ def generate_stock_p1_pdf(
                 # Group header
                 idx = len(table_data)
                 s_grp_hdrs.append(idx)
-                table_data.append([grp_name, "", "", "", "", "", "", "", ""])
+                table_data.append([P(grp_name, wrap_bold), "", "", "", "", "", "", "", ""])
 
                 g_o = g_r = g_i = g_c = 0.0
                 for row in grp_list:
@@ -1494,8 +1496,8 @@ def generate_stock_p1_pdf(
                     s_dashed.append(idx)
                     table_data.append([
                         str(row.get("item_code") or ""),
-                        str(row.get("item_description") or ""),
-                        str(row.get("grn_no") or ""),
+                        P(str(row.get("item_description") or ""), wrap_style),
+                        P(str(row.get("grn_no") or ""), wrap_style),
                         _fmt_date_long(row.get("grn_date")),
                         _int_or_blank(row.get("days")),
                         _fmt_qty(row.get("opening")),
@@ -1534,7 +1536,8 @@ def generate_stock_p1_pdf(
     cmds = [
         ("FONTNAME",      (0,0), (-1,-1), "Helvetica"),
         ("FONTSIZE",      (0,0), (-1,-1), 7),
-        ("VALIGN",        (0,0), (-1,-1), "MIDDLE"),
+        ("VALIGN",        (0,0), (-1,-1), "TOP"),
+        ("VALIGN",        (0,0), (-1,0),  "MIDDLE"),
         ("TOPPADDING",    (0,0), (-1,-1), 2),
         ("BOTTOMPADDING", (0,0), (-1,-1), 2),
         ("LEFTPADDING",   (0,0), (-1,-1), 3),
