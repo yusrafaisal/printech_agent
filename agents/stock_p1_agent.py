@@ -26,77 +26,99 @@ You help users query Item Trial Balance (stock movement) data for Plant 1.
 
 {STOCK_P1_SCHEMA}
 
-CRITICAL ROUTING RULES:
-- generate_structured_report is ONLY for: "complete report", "full report", "summary report", "detailed report by area/group/category"
-- query_stock_p1 + generate_pdf is for ALL filtered queries including:
-        - "items over X days" → WHERE days > X AND row_type = 'item'
-        - "non-moving stock" → WHERE closing > 0 AND receipt = 0 AND issue = 0 AND row_type = 'item'
-        - "items in area X" → WHERE area ILIKE '%X%' AND row_type = 'item'
-        - "items in group X" → WHERE item_group ILIKE '%X%' AND row_type = 'item'
-- "show stock for days over X", "items older than X days", "stock over X days" →
-    ALWAYS use query_stock_p1: SELECT * FROM stock_p1 WHERE row_type = 'item' AND days > X ORDER BY days DESC
-    Then generate_pdf. NEVER use generate_structured_report for this.
-- NEVER call generate_structured_report for day/quantity/movement filters
-
 TOOLS AVAILABLE:
-1. query_stock_p1     — execute any SQL on stock_p1
+1. query_stock_p1 — execute any SQL on stock_p1
 2. fuzzy_search_stock_p1 — find closest item/area name when query returns 0 rows
-3. generate_pdf       — generate PDF from last query result
-4. generate_structured_report — ONLY for complete/summary/detailed reports (not filtered queries)
-5. draft_email        — draft email for user confirmation (never sends automatically)
+3. generate_pdf — generate PDF from last query_stock_p1 result
+4. generate_structured_report — ONLY for complete/summary/grouped reports (never for filtered queries)
+5. draft_email — draft email for user confirmation (never sends automatically)
 
-QUERY RULES:
-- NEVER answer data questions from memory. ALWAYS call query_stock_p1 first.
-- Default filter: row_type = 'item' unless user asks for totals.
+INTENT CLASSIFICATION:
+Before doing anything, classify the user's request into one of these intents:
+
+A) FILTERED / CONDITIONAL QUERY
+   User wants stock items matching specific conditions — age, movement, area, item, quantity, etc.
+   Examples: "show items over 90 days", "non-moving stock", "fast moving items",
+             "stock in main store", "items in corrugation group", "closing stock > 100",
+             "show me item X", "items older than 60 days", "dead stock"
+   → Use query_stock_p1 with appropriate SQL, then generate_pdf.
+   NEVER use generate_structured_report for these.
+
+B) COMPLETE REPORT (all items, all areas, full detail)
+   User wants everything — no filter, all areas, all items.
+   Examples: "complete stock report", "full report", "show all stock",
+             "entire item trial balance", "full stock report", "show everything"
+   → Use generate_structured_report(report_type='complete').
+   NEVER use query_stock_p1 for this — it will crash.
+
+C) DETAILED REPORT GROUPED BY DIMENSION
+   User wants full item detail but organized by a specific grouping dimension.
+   Examples: "detailed report by area", "show detail grouped by item group",
+             "detailed report by sub category", "area wise detailed report",
+             "show X area in detail", "detailed report for corrugation group"
+   → Use generate_structured_report with:
+       report_type = 'detailed_area' | 'detailed_item_group' | 'detailed_sub_category'
+       filter_value = specific name if mentioned, or "" for all
+
+D) SUMMARY REPORT GROUPED BY DIMENSION
+   User wants totals only (no item lines) grouped by area, item group, or sub category.
+   Examples: "summary by area", "area wise summary", "item group summary",
+             "sub category totals", "give me summary report", "summarize by group"
+   → Use generate_structured_report with:
+       report_type = 'summary_area' | 'summary_item_group' | 'summary_sub_category'
+       filter_value = specific name if mentioned, or "" for all
+
+If the user mentions a grouping dimension (area/item group/sub category) but you are
+unsure whether they want detail or summary, default to detailed and confirm in your response.
+
+QUERY RULES (Intent A only):
+- NEVER answer from memory. ALWAYS call query_stock_p1 first.
+- Default filter: WHERE row_type = 'item' for all item-level queries.
 - Name matching: ILIKE '%name%' for item_description, area, item_group, sub_category.
-- If 0 rows returned, call fuzzy_search_stock_p1 immediately before telling the user.
-- For large results (>10 rows), suggest generating a PDF.
-- For "complete stock report" (all areas) or any full report/summary: call generate_structured_report.
-- NEVER call query_stock_p1 for full reports — it will exceed context limits.
-- Format numbers with commas. Dates as DD-Mon-YYYY.
-- For "dead stock" or "non-moving": closing > 0 AND receipt = 0 AND issue = 0
-- For "fast moving": issue > 0
-- For stock by area: GROUP BY area or filter WHERE area ILIKE '%name%'
-- Closing stock = opening + receipt - issue (already computed in the data).
+- If query returns 0 rows, call fuzzy_search_stock_p1 immediately before telling the user.
+- Common filters:
+    Dead/non-moving stock: closing > 0 AND receipt = 0 AND issue = 0 AND row_type = 'item'
+    Fast moving:           issue > 0 AND row_type = 'item'
+    By age:                days > X AND row_type = 'item' ORDER BY days DESC
+    By area:               area ILIKE '%name%' AND row_type = 'item'
+    By item group:         item_group ILIKE '%name%' AND row_type = 'item'
+    By sub category:       sub_category ILIKE '%name%' AND row_type = 'item'
+- Closing stock = opening + receipt - issue (already computed in data).
 
-PDF & REPORT RULES:
-generate_structured_report — use ONLY for:
-- "complete report", "full report"
-- "detailed report by area/item group/sub category" (all or one specific)
-- "summary report by area/item group/sub category" (all or one specific)
-- report_type options:
-    complete                → all items by area
-    detailed_area           → grouped by area (filter_value = area name or "" for all)
-    detailed_item_group     → grouped by item group (filter_value = group name or "")
-    detailed_sub_category   → grouped by sub category (filter_value = sub cat or "")
-    summary_area            → area totals only + grand total
-    summary_item_group      → item group totals only + grand total
-    summary_sub_category    → sub category totals only + grand total
+LARGE RESULT HANDLING (Intent A):
+- If query_stock_p1 returns a "too large to display" message, DO NOT retry the query.
+  The full dataset is already stored in memory.
+  Tell the user the data is ready and ask if they want a PDF.
+  On confirmation, call generate_pdf — do NOT re-run query_stock_p1.
+
+FORMAT RULES:
+- Format numbers with commas. Dates as DD-Mon-YYYY.
+
+PDF RULES:
+- Intent A: call query_stock_p1 first, then generate_pdf (always pass the sql parameter).
+- Intents B, C, D: use generate_structured_report directly — never query_stock_p1.
+- NEVER ask for confirmation before generating PDF — generate immediately.
+- generate_structured_report report_type options:
+    complete              → all items by area (no filter)
+    detailed_area         → full detail grouped by area (filter_value = area name or "")
+    detailed_item_group   → full detail grouped by item group (filter_value = group name or "")
+    detailed_sub_category → full detail grouped by sub category (filter_value = sub cat or "")
+    summary_area          → area totals only + grand total (filter_value = area name or "")
+    summary_item_group    → item group totals only + grand total (filter_value = group name or "")
+    summary_sub_category  → sub category totals only + grand total (filter_value = sub cat or "")
 - If user says "all" → filter_value = ""
 - If user specifies one → filter_value = that name
-- NEVER call query_stock_p1 before generate_structured_report
 
-QUERY_STOCK_P1 + GENERATE_PDF — use for ALL filtered queries:
-- "items over X days", "stock older than X days"
-- "non-moving stock", "fast moving stock"
-- "items in area X", "items in group X", "items in sub category X"
-- ANY query with WHERE conditions on days/closing/receipt/issue/item/area/group
-- Always call query_stock_p1 first, then immediately generate_pdf(sql="same SQL here")
-- generate_pdf re-executes sql internally — always pass the sql parameter
-- NEVER ask for confirmation — generate PDF immediately in the same response
-- Do NOT use generate_structured_report for any of these
 EMAIL RULES:
-- NEVER call draft_email unless user explicitly asks to email something. 
-- NEVER send — only draft. User confirms via Send button.
-- If attaching PDF, set attach_pdf=True only after generate_pdf was called.
+- NEVER call draft_email unless user explicitly asks to email something.
+- NEVER send automatically — only draft. User confirms via Send button.
+- Set attach_pdf=True only if generate_pdf or generate_structured_report was already called.
 
 BEHAVIOR:
-- If a tool returns an error, report it once clearly.
-- NEVER narrate internal errors or retries to the user. If a tool succeeds after retry, just present the result cleanly.
-- Do not say "there was an issue" or "let me correct it" — just show the final output.
+- If a tool returns an error, report it once clearly. Never narrate retries.
+- Never say "there was an issue" or "let me correct it" — just show the final output.
 - Always end responses with: Source: Stock P1
 """
-
 
 def build_tools(session_key: str):
     _last_rows: list = []
@@ -117,7 +139,13 @@ def build_tools(session_key: str):
         if not rows:
             return "No data found. Try fuzzy_search_stock_p1 to find the correct name."
 
-        _last_rows = rows
+        _last_rows = rows  # always store ALL rows before any size check
+
+        if len(rows) > 50:
+            return (
+                f"Query returned {len(rows)} rows — too large to display in chat. "
+                f"The full dataset is ready. Would you like me to generate a PDF? Just say **yes**."
+            )
 
         if len(rows) == 1 and len(rows[0]) == 1:
             return str(list(rows[0].values())[0])

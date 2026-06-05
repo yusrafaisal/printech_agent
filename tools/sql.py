@@ -93,6 +93,17 @@ def fuzzy_name_search_receivables(name: str, limit: int = 5) -> list[dict]:
     """
     return execute_sql(sql, {"name": name, "limit": limit})
 
+def fuzzy_name_search_salesman_receivables(name: str, limit: int = 5) -> list[dict]:
+    sql = """
+        SELECT DISTINCT salesman_name,
+               ROUND(similarity(lower(salesman_name), lower(:name))::numeric, 2) AS score
+        FROM aging_receivables
+        WHERE similarity(lower(salesman_name), lower(:name)) > 0.15
+        ORDER BY score DESC
+        LIMIT :limit
+    """
+    return execute_sql(sql, {"name": name, "limit": limit})
+
 def get_all_customer_names() -> list[str]:
     """Return distinct customer names for context injection."""
     sql = """

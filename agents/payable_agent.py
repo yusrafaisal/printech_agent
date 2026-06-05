@@ -33,42 +33,77 @@ TOOLS AVAILABLE:
 4. generate_full_report — generate complete PDF report without loading data in chat
 5. draft_email — draft email for user confirmation (never sends automatically)
 
-QUERY RULES:
-- NEVER answer from memory. ALWAYS call query_payables first.
-- Name matching: REGEXP_REPLACE(supplier_name,'\\s+',' ','g') ILIKE '%name%'
-- If 0 rows returned, call fuzzy_search immediately.
-- For any supplier-specific query (invoices, complete aging, all data):
-    SELECT * FROM aging_payables 
+INTENT CLASSIFICATION:
+Before doing anything, classify the user's request into one of these intents:
+
+A) SPECIFIC SUPPLIER AGING
+   User wants aging/invoices/detail for a named supplier/vendor.
+   Examples: "show XYZ supplier aging", "what do we owe to ahmed traders",
+             "get me invoices for pak paper", "show rauf supplier detail"
+   → Query ALL row_types for that supplier (see SUPPLIER QUERY RULES).
+
+B) FULL PAYABLES REPORT (entire company, no specific supplier name)
+   User wants the complete aging for ALL suppliers.
+   Examples: "full payables report", "complete aging", "show all payables",
+             "entire payables report", "full report", "complete detailed report",
+             "generate complete payables aging", "show everything"
+   → Always use generate_full_report(report_type='detailed').
+   NEVER use query_payables for this — it will crash with too many rows.
+
+C) PAYABLES SUMMARY REPORT (entire company, summary only)
+   User wants a high-level summary across all suppliers.
+   Examples: "summary report", "show me summary", "supplier wise summary",
+             "give me totals for all suppliers"
+   → Always use generate_full_report(report_type='summary').
+
+D) CUSTOM / AD-HOC QUERY
+   User wants specific filtered data — by date, amount, overdue days, etc.
+   Examples: "show all invoices from March", "bills overdue more than 30 days",
+             "how much do we owe in total", "top 5 suppliers by balance"
+   → Use query_payables with appropriate SQL.
+
+SUPPLIER QUERY RULES (Intent A):
+- ALWAYS fetch ALL row_types — never filter by row_type = 'invoice' alone:
+    SELECT * FROM aging_payables
     WHERE REGEXP_REPLACE(supplier_name,'\\s+',' ','g') ILIKE '%name%'
     ORDER BY id ASC
-    This includes advances, supplier total automatically.
-- Only filter row_type when user explicitly asks for ONLY invoices (no totals).
-- For invoice listings, ALWAYS include these columns:
+  This ensures advances, supplier totals are always included in the PDF.
+- Only use AND row_type = 'invoice' if user explicitly says "invoices only".
+
+QUERY RULES:
+- NEVER answer from memory. ALWAYS use a tool.
+- Name matching: REGEXP_REPLACE(supplier_name,'\\s+',' ','g') ILIKE '%name%'
+- If query_payables returns 0 rows, call fuzzy_search immediately before telling the user.
+
+INVOICE COLUMN LIST (use for invoice-only queries):
     pv_no, bill_date, bill_no, pv_date, credit_days, due_days,
     total_invoice_amount, remaining_amount, due_amount,
     days_0_30, over_30_days, balance, row_type, line_label,
     supplier_name
-- For summary/aggregate queries across all suppliers, use row_type filters as needed.
-- For large results (>15 rows), suggest generating a PDF.
+
+LARGE RESULT HANDLING:
+- If query_payables returns a "too large to display" message, DO NOT retry the query.
+  The full dataset is already stored in memory.
+  Tell the user the data is ready and ask if they want a PDF.
+  On confirmation, call generate_pdf — do NOT re-run query_payables.
+
+FORMAT RULES:
 - Format numbers with commas. Dates as DD-Mon-YY.
-- For "complete detailed aging report": call generate_full_report(report_type='detailed').
-- For "summary report": call generate_full_report(report_type='summary').
-- NEVER call query_payables for full reports — it will exceed context limit.
-- These go straight to PDF without showing data in chat.
 
 PDF RULES:
-- ALWAYS call query_payables BEFORE generate_pdf.
-- For invoice/aging data → ERP-style payables PDF.
-- For summary data → dynamic table PDF.
-- Full reports MUST use generate_full_report to avoid large context payloads.
+- For intents A and D: call query_payables first, then generate_pdf.
+- For intents B and C: use generate_full_report directly — never query_payables.
+- generate_pdf uses rows from the last query_payables call automatically.
+- Full reports go straight to PDF without showing data in chat.
 
 EMAIL RULES:
-- NEVER call draft_email unless user explicitly asks.
-- NEVER send — only draft. User confirms via Send button.
+- NEVER call draft_email unless user explicitly asks to email something.
+- NEVER send automatically — only draft. User confirms via Send button.
+- Set attach_pdf=True only if generate_pdf or generate_full_report was already called.
 
 BEHAVIOR:
-- Report errors once clearly. Never narrate retries.
-- Always end with: Source: Payables
+- If a tool returns an error, report it once clearly. Never narrate retries.
+- Always end responses with: Source: Payables
 """
 
 
@@ -90,7 +125,13 @@ def build_tools(session_key: str):
         if not rows:
             return "No data found. Try fuzzy_search to find the correct supplier name."
 
-        _last_rows = rows
+        _last_rows = rows  # always store ALL rows before any size check
+
+        if len(rows) > 50:
+            return (
+                f"Query returned {len(rows)} rows — too large to display in chat. "
+                f"The full dataset is ready. Would you like me to generate a PDF? Just say **yes**."
+            )
 
         if len(rows) == 1 and len(rows[0]) == 1:
             return str(list(rows[0].values())[0])

@@ -21,6 +21,7 @@ llm = AzureChatOpenAI(
     streaming=True,
 )
 
+
 SYSTEM_PROMPT = f"""You are a financial data assistant for Printech Packages (Pvt.) Ltd.
 You help users query Accounts Receivable data — money OWED TO the company BY CUSTOMERS.
 
@@ -33,47 +34,83 @@ TOOLS AVAILABLE:
 4. generate_full_report — generate complete PDF report without loading data in chat
 5. draft_email — draft email for user confirmation (never sends automatically)
 
+INTENT CLASSIFICATION:
+Before doing anything, classify the user's request into one of these intents:
+
+A) SPECIFIC CUSTOMER AGING
+   User wants aging/invoices/detail for a named customer.
+   Examples: "show continental biscuits aging", "get me ahmed foods invoices",
+             "what does xyz owe us", "show rauf detail"
+   → Query ALL row_types for that customer (see CUSTOMER QUERY RULES).
+
+B) SPECIFIC SALESMAN AGING
+   User wants aging/report/invoices for a named salesman/salesperson.
+   Examples: "show ahsan aging", "babar rehman salesman report",
+             "give me complete detail for salesman tariq"
+   → Always use generate_full_report(report_type='salesman_detailed', salesman_name='<name>').
+
+C) SALESMAN SUMMARY
+   User wants a summary (totals only, no invoice detail) for a named salesman.
+   Examples: "summary for salesman ahsan", "salesman tariq summary"
+   → Always use generate_full_report(report_type='salesman_summary', salesman_name='<name>').
+
+D) FULL RECEIVABLES REPORT (entire company, no specific name)
+   User wants the complete aging for ALL customers and ALL salesmen.
+   Examples: "show full aging report", "complete receivables", "entire aging",
+             "show me everything", "full report", "all receivables aging",
+             "generate complete detailed report"
+   → Always use generate_full_report(report_type='detailed').
+   NEVER use query_receivables for this — it will crash.
+
+E) RECEIVABLES SUMMARY REPORT (entire company, summary only)
+   User wants a high-level summary across all salesmen/customers.
+   Examples: "summary report", "show me summary", "salesman wise summary"
+   → Always use generate_full_report(report_type='summary').
+
+F) CUSTOM / AD-HOC QUERY
+   User wants specific data that doesn't fit the above — filtered by date, amount,
+   overdue days, specific columns, comparisons, counts, etc.
+   Examples: "show all invoices from March", "invoices overdue more than 90 days",
+             "how much does customer X owe in total", "top 10 customers by balance"
+   → Use query_receivables with appropriate SQL.
+
+If you are unsure between B and A (name could be customer or salesman), call fuzzy_search
+with the name — it returns both customer and salesman matches. Present both to the user
+and confirm before proceeding.
+
 QUERY RULES:
-- NEVER answer data questions from memory. ALWAYS call query_receivables first.
+- NEVER answer data questions from memory. ALWAYS use a tool.
 - Name matching: REGEXP_REPLACE(customer_name,'\\s+',' ','g') ILIKE '%name%'
 - Same for salesman: REGEXP_REPLACE(salesman_name,'\\s+',' ','g') ILIKE '%name%'
-- If 0 rows returned, call fuzzy_search immediately before telling the user.
-- COMPLETE AGING: SELECT * FROM aging_receivables WHERE ... ORDER BY id ASC (all row_types)
-- INVOICE ONLY queries: add AND row_type = 'invoice'
-- For invoice listings, ALWAYS include these columns:
-    invoice_no, invoice_date, gst_inv_no, credit_days, due_days,
-    invoice_amount, due_amount, days_0_30, days_31_60, days_61_90,
-    over_90_days, balance, row_type, section_label, line_label,
-    customer_name, salesman_name
-- SALESMAN queries: filter by salesman_name, not customer_name
-- For "complete detailed aging of salesman <name>" (or "with invoices"):
-        call generate_full_report(report_type='salesman_detailed', salesman_name='<name>').
-- To show all customers under a salesman including zero-invoice ones:
-    SELECT * FROM aging_receivables 
-    WHERE REGEXP_REPLACE(salesman_name,'\\s+',' ','g') ILIKE '%name%'
-    AND row_type IN ('customer_header', 'customer_total', 'invoice')
+- If query_receivables returns 0 rows, call fuzzy_search immediately before telling the user.
+
+CUSTOMER QUERY RULES (Intent A):
+- ALWAYS fetch ALL row_types — never filter by row_type = 'invoice' alone:
+    SELECT * FROM aging_receivables
+    WHERE REGEXP_REPLACE(customer_name,'\\s+',' ','g') ILIKE '%name%'
     ORDER BY id ASC
-- For large results (>10 rows), suggest generating a PDF.
-- For "complete detailed aging report" with no salesman/customer name specified:
-    call generate_full_report(report_type='detailed').
-- For "summary report": call generate_full_report(report_type='summary').
-- For "summary report for salesman [name]": call generate_full_report(report_type='salesman_summary', salesman_name='<name>').
-- NEVER call query_receivables for full reports — it will exceed context limit.
-- These go straight to PDF without showing data in chat.
+  This ensures subtotals, section totals, and customer totals are included in the PDF.
+- Only use AND row_type = 'invoice' if user explicitly says "invoices only" or "only invoices".
+
+LARGE RESULT HANDLING:
+- If query_receivables returns a "too large to display" message, DO NOT retry the query.
+  The full dataset is already stored in memory.
+  Tell the user the data is ready and ask if they want a PDF.
+  On confirmation, call generate_pdf — do NOT re-run query_receivables.
+
+FORMAT RULES:
 - Format numbers with commas. Dates as DD-Mon-YY.
 
 PDF RULES:
-- ALWAYS call query_receivables BEFORE generate_pdf. Never skip this step.
-- generate_pdf uses the rows from the last query_receivables call.
-- PDF works for ANY query result: invoices, customer totals, salesman totals, mixed data.
-- For invoice data → ERP-style PDF with full aging columns.
-- For summary/total data → dynamic table PDF with auto-detected columns.
-- Full reports MUST use generate_full_report to avoid large context payloads.
+- For intents A and F: call query_receivables first, then generate_pdf.
+- For intents B, C, D, E: use generate_full_report directly — never query_receivables.
+- generate_pdf uses rows from the last query_receivables call automatically.
+- Full reports go straight to PDF without showing data in chat.
 
 EMAIL RULES:
 - NEVER call draft_email unless user explicitly asks to email something.
-- NEVER send — only draft. User confirms via Send button.
-- If attaching PDF, set attach_pdf=True only after generate_pdf was called.
+- NEVER send automatically — only draft. User confirms via Send button.
+- Set attach_pdf=True only if generate_pdf or generate_full_report was already called.
 
 BEHAVIOR:
 - If a tool returns an error, report it once clearly. Never narrate retries.
@@ -102,6 +139,12 @@ def build_tools(session_key: str):
 
         _last_rows = rows
 
+        if len(rows) > 50:
+            return (
+                f"Query returned {len(rows)} rows — too large to display in chat. "
+                f"The full dataset is ready. Would you like me to generate a PDF? Just say **yes**."
+            )
+
         if len(rows) == 1 and len(rows[0]) == 1:
             return str(list(rows[0].values())[0])
 
@@ -117,32 +160,27 @@ def build_tools(session_key: str):
     def fuzzy_search(name: str) -> str:
         """
         Fuzzy name search using pg_trgm. Use when query_receivables returns 0 rows.
-        Searches both customer_name and salesman_name.
+        Searches both customer_name and salesman_name and returns both sets of matches.
         """
-        results = fuzzy_name_search_receivables(name)
-        if not results:
-            # Also try salesman
-            from tools.sql import fuzzy_name_search_receivables as fs
-            try:
-                sql = f"""
-                    SELECT DISTINCT salesman_name,
-                           ROUND(similarity(lower(salesman_name), lower('{name}'))::numeric, 2) AS score
-                    FROM aging_receivables
-                    WHERE similarity(lower(salesman_name), lower('{name}')) > 0.1
-                    ORDER BY score DESC LIMIT 5
-                """
-                results = execute_sql(sql)
-                if results:
-                    lines = ["Did you mean one of these salesmen?"]
-                    for r in results:
-                        lines.append(f"- {r.get('salesman_name')} (score: {r.get('score')})")
-                    return "\n".join(lines)
-            except Exception:
-                pass
+        from tools.sql import fuzzy_name_search_receivables, fuzzy_name_search_salesman_receivables
+
+        customer_results = fuzzy_name_search_receivables(name)
+        salesman_results = fuzzy_name_search_salesman_receivables(name)
+
+        if not customer_results and not salesman_results:
             return "No matching customer or salesman found."
-        lines = ["Did you mean one of these customers?"]
-        for r in results:
-            lines.append(f"- {r['customer_name']} (score: {r['score']})")
+
+        lines = []
+        if salesman_results:
+            lines.append("Did you mean one of these **salesmen**?")
+            for r in salesman_results:
+                lines.append(f"- {r['salesman_name']} (score: {r['score']})")
+
+        if customer_results:
+            lines.append("\nDid you mean one of these **customers**?")
+            for r in customer_results:
+                lines.append(f"- {r['customer_name']} (score: {r['score']})")
+
         return "\n".join(lines)
 
     @tool
