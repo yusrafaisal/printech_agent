@@ -995,7 +995,7 @@ export default function Home() {
             </div>
 
             {hasAnyData && (
-              <div className="relative hidden sm:block" ref={tooltipRef}>
+              <div className="relative hidden lg:block" ref={tooltipRef}>
                 <button
                   onClick={() => setShowDataTooltip((v) => !v)}
                   className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/5 border border-white/10 hover:border-white/25 transition-colors"
@@ -1045,13 +1045,61 @@ export default function Home() {
             )}
           </div>
 
-          <div className="absolute inset-0 flex items-center justify-center pointer-events-none px-24 sm:px-32">
-            <h1 className="font-semibold text-sm sm:text-base tracking-wide truncate text-center">
+          <div className="absolute inset-0 flex items-center justify-center pointer-events-none px-28 sm:px-36">
+            <h1 className="font-semibold text-sm sm:text-base tracking-wide truncate text-center hidden sm:block">
               {getScopeText().title}
             </h1>
           </div>
 
-          <div className="flex items-center justify-end flex-1">
+          <div className="flex items-center justify-end gap-2 flex-1">
+            {hasAnyData && (
+              <div className="relative lg:hidden" ref={tooltipRef}>
+                <button
+                  onClick={() => setShowDataTooltip((v) => !v)}
+                  className="flex items-center gap-1 px-2 py-1 rounded-full bg-white/5 border border-white/10 hover:border-white/25 transition-colors"
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"
+                    className={`text-white/40 transition-transform ${showDataTooltip ? "rotate-180" : ""}`}>
+                    <polyline points="6 9 12 15 18 9" />
+                  </svg>
+                </button>
+                {showDataTooltip && (
+                  <div className="absolute top-full right-0 mt-2 z-50 bg-[#111] border border-white/15 rounded-xl p-3 shadow-xl min-w-[200px]">
+                    <p className="text-xs text-white/40 font-medium uppercase tracking-wider mb-2">Last updated</p>
+                    <div className="space-y-2">
+                      {hasReceivableAgent && (
+                        <div className="flex items-start gap-2">
+                          <span className="w-1.5 h-1.5 rounded-full bg-blue-400 shrink-0 mt-1" />
+                          <div>
+                            <p className="text-xs text-white/50 leading-none mb-0.5">Receivables</p>
+                            <p className="text-xs text-white font-medium">{formatTimestamp(dataStatus.receivable)}</p>
+                          </div>
+                        </div>
+                      )}
+                      {hasPayableAgent && (
+                        <div className="flex items-start gap-2">
+                          <span className="w-1.5 h-1.5 rounded-full bg-purple-400 shrink-0 mt-1" />
+                          <div>
+                            <p className="text-xs text-white/50 leading-none mb-0.5">Payables</p>
+                            <p className="text-xs text-white font-medium">{formatTimestamp(dataStatus.payable)}</p>
+                          </div>
+                        </div>
+                      )}
+                      {user?.agents?.includes("stock_p1") && dataStatus.stock_p1 && (
+                        <div className="flex items-start gap-2">
+                          <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0 mt-1" />
+                          <div>
+                            <p className="text-xs text-white/50 leading-none mb-0.5">Stock P1</p>
+                            <p className="text-xs text-white font-medium">{formatTimestamp(dataStatus.stock_p1)}</p>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
             {activeConv && activeConv.messages.length > 0 && (
               <button
                 onClick={() => clearConversation(activeConv.id)}
@@ -1407,9 +1455,9 @@ export default function Home() {
 
         {/* Input bar */}
         <div className="p-3 sm:p-4 border-t border-white/10">
-          <div className="flex gap-2 sm:gap-3 items-center bg-white/5 border border-white/10 rounded-2xl px-3 sm:px-4 py-2.5 sm:py-3 focus-within:border-white/30 transition-colors">
+          <div className="flex flex-col gap-2 bg-white/5 border border-white/10 rounded-2xl px-3 sm:px-4 py-2.5 sm:py-3 focus-within:border-white/30 transition-colors">
             {selectedAgent === "sales_tax" ? (
-              <div className="flex gap-1.5 px-3 pt-2">
+              <div className="flex gap-1.5 flex-wrap">
                 <button
                   onClick={() => setSelectedTool((prev) => (prev === "find" ? null : "find"))}
                   className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-xs border transition-all ${
@@ -1440,7 +1488,7 @@ export default function Home() {
                 </button>
               </div>
             ) : (
-              <div className="flex gap-1.5 px-3 pt-2">
+              <div className="flex gap-1.5 flex-wrap">
                 <button
                   onClick={() => setSelectedTool((prev) => (prev === "pdf" ? null : "pdf"))}
                   className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-xs border transition-all ${
@@ -1471,52 +1519,52 @@ export default function Home() {
                 </button>
               </div>
             )}
-            <textarea
-              ref={inputRef}
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={handleKeyDown}
-              placeholder={getScopeText().placeholder}
-              rows={1}
-              disabled={(activeConv?.user_message_count ?? 0) >= MAX_MESSAGES}
-              className="flex-1 bg-transparent text-xs sm:text-sm text-white placeholder-white/40 resize-none outline-none max-h-32 leading-6 self-center disabled:opacity-30"
-              style={{ fieldSizing: "content" } as React.CSSProperties}
-            />
-            <button
-              onClick={toggleVoice}
-              className={`w-8 h-8 rounded-xl flex items-center justify-center transition-all shrink-0 ${isListening ? "bg-red-500 hover:bg-red-400 animate-pulse" : "bg-white/10 hover:bg-white/20"}`}
-              title={isListening ? "Click to stop & transcribe" : "Click to speak"}
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2">
-                <rect x="9" y="2" width="6" height="11" rx="3" />
-                <path d="M5 10a7 7 0 0 0 14 0" />
-                <line x1="12" y1="19" x2="12" y2="23" />
-                <line x1="8" y1="23" x2="16" y2="23" />
-              </svg>
-            </button>
-
-            {/* ── NEW: Stop button replaces send when loading ── */}
-            {loading ? (
+            <div className="flex gap-2 items-center">
+              <textarea
+                ref={inputRef}
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={handleKeyDown}
+                placeholder={getScopeText().placeholder}
+                rows={1}
+                disabled={(activeConv?.user_message_count ?? 0) >= MAX_MESSAGES}
+                className="flex-1 bg-transparent text-xs sm:text-sm text-white placeholder-white/40 resize-none outline-none max-h-32 leading-6 self-center disabled:opacity-30"
+                style={{ fieldSizing: "content" } as React.CSSProperties}
+              />
               <button
-                onClick={stopStreaming}
-                className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 flex items-center justify-center transition-all shrink-0"
-                title="Stop response"
+                onClick={toggleVoice}
+                className={`w-8 h-8 rounded-xl flex items-center justify-center transition-all shrink-0 ${isListening ? "bg-red-500 hover:bg-red-400 animate-pulse" : "bg-white/10 hover:bg-white/20"}`}
+                title={isListening ? "Click to stop & transcribe" : "Click to speak"}
               >
-                <svg width="10" height="10" viewBox="0 0 24 24" fill="white">
-                  <rect x="4" y="4" width="16" height="16" rx="2" />
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2">
+                  <rect x="9" y="2" width="6" height="11" rx="3" />
+                  <path d="M5 10a7 7 0 0 0 14 0" />
+                  <line x1="12" y1="19" x2="12" y2="23" />
+                  <line x1="8" y1="23" x2="16" y2="23" />
                 </svg>
               </button>
-            ) : (
-              <button
-                onClick={sendMessage}
-                disabled={!input.trim() || (activeConv?.user_message_count ?? 0) >= MAX_MESSAGES}
-                className="w-8 h-8 rounded-xl bg-white hover:bg-white/85 disabled:opacity-20 disabled:cursor-not-allowed flex items-center justify-center transition-all shrink-0"
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="black" strokeWidth="2.5">
-                  <path d="M22 2L11 13M22 2L15 22L11 13M11 13L2 9L22 2" />
-                </svg>
-              </button>
-            )}
+              {loading ? (
+                <button
+                  onClick={stopStreaming}
+                  className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 flex items-center justify-center transition-all shrink-0"
+                  title="Stop response"
+                >
+                  <svg width="10" height="10" viewBox="0 0 24 24" fill="white">
+                    <rect x="4" y="4" width="16" height="16" rx="2" />
+                  </svg>
+                </button>
+              ) : (
+                <button
+                  onClick={sendMessage}
+                  disabled={!input.trim() || (activeConv?.user_message_count ?? 0) >= MAX_MESSAGES}
+                  className="w-8 h-8 rounded-xl bg-white hover:bg-white/85 disabled:opacity-20 disabled:cursor-not-allowed flex items-center justify-center transition-all shrink-0"
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="black" strokeWidth="2.5">
+                    <path d="M22 2L11 13M22 2L15 22L11 13M11 13L2 9L22 2" />
+                  </svg>
+                </button>
+              )}
+            </div>
           </div>
           <p className="text-center text-xs text-white/75 font-medium mt-2 hidden sm:block">
             Press Enter to send · Shift+Enter for new line · Click mic to record
