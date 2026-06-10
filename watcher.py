@@ -34,7 +34,7 @@ print(f"[NET USE] stderr: {result.stderr.strip()}")
 WATCH_FOLDER    = r"\\192.168.40.9\ERP  Reports"
 RECEIVABLE_FILE = "fgl_agingreceivable.xls"
 PAYABLE_FILE    = "fgl_agingpayable.xls"
-STOCK_P1_FILE   = "fin_itemtrialbalance_52.xlsx"
+STOCK_P1_FILE   = "fin_itemtrialbalance_52.xls"
 BACKUP_FOLDER   = r"C:\printech-reports\processed"
 POLL_INTERVAL_S = 5 * 60  # 5 minutes
 # ─────────────────────────────────────────────────────
