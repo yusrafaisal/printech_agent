@@ -485,3 +485,184 @@ def get_stock_p1_grand_total() -> dict:
     """
     rows = execute_sql(sql)
     return rows[0] if rows else {}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# ── STOCK P3 ──────────────────────────────
+# ─────────────────────────────────────────────────────────────────────────────
+
+STOCK_P3_SCHEMA = """
+TABLE: stock_p3
+ROW TYPES (row_type column):
+  - 'item'        → individual stock item line
+  - 'grand_total' → overall grand total row
+
+COLUMNS:
+  id, row_type, item_code (9-digit), item_description,
+  grn_no, grn_date (timestamp), days,
+  opening, receipt, issue, closing,
+  area (may be NULL or empty for some rows — NOT a reliable grouping key),
+  item_group, sub_category
+
+KEY RULES:
+1. ALWAYS filter WHERE row_type = 'item' for item-level queries.
+2. Name matching: ILIKE '%name%' for item_description, item_group, sub_category.
+3. area column is partially populated — do NOT group by area.
+   Preferred grouping: item_group or sub_category.
+4. closing = opening + receipt - issue (already computed).
+5. FORMAT numbers with commas. Dates as DD-Mon-YYYY.
+6. NEVER sum without row_type filter.
+"""
+
+
+def fuzzy_name_search_stock_p3(name: str, limit: int = 5) -> list[dict]:
+    """Fuzzy item description search for stock_p3 using pg_trgm."""
+    sql = """
+        SELECT DISTINCT item_description,
+               ROUND(similarity(lower(item_description), lower(:name))::numeric, 2) AS score
+        FROM stock_p3
+        WHERE similarity(lower(item_description), lower(:name)) > 0.1
+        ORDER BY score DESC
+        LIMIT :limit
+    """
+    results = execute_sql(sql, {"name": name, "limit": limit})
+    if not results:
+        # fallback: search item_group
+        sql2 = """
+            SELECT DISTINCT item_group,
+                   ROUND(similarity(lower(item_group), lower(:name))::numeric, 2) AS score
+            FROM stock_p3
+            WHERE similarity(lower(item_group), lower(:name)) > 0.1
+            ORDER BY score DESC
+            LIMIT :limit
+        """
+        results = execute_sql(sql2, {"name": name, "limit": limit})
+    return results
+
+def get_stock_p3_all_items_flat() -> list[dict]:
+    sql = """
+        SELECT row_type, item_code, item_description, grn_no, grn_date,
+               days, opening, receipt, issue, closing, area, item_group, sub_category
+        FROM stock_p3
+        WHERE row_type = 'item'
+        ORDER BY id ASC
+    """
+    return execute_sql(sql)
+    
+def get_stock_p3_detailed_by_item_group(filter_group: str = None) -> list[dict]:
+    """All item rows grouped by item_group."""
+    if filter_group:
+        sql = """
+            SELECT row_type, item_code, item_description, grn_no, grn_date,
+                   days, opening, receipt, issue, closing, area, item_group, sub_category
+            FROM stock_p3
+            WHERE row_type = 'item' AND item_group ILIKE :f
+            ORDER BY item_group, id ASC
+        """
+        return execute_sql(sql, {"f": f"%{filter_group}%"})
+    else:
+        sql = """
+            SELECT row_type, item_code, item_description, grn_no, grn_date,
+                   days, opening, receipt, issue, closing, area, item_group, sub_category
+            FROM stock_p3
+            WHERE row_type = 'item'
+            ORDER BY item_group, id ASC
+        """
+        return execute_sql(sql)
+
+
+def get_stock_p3_detailed_by_sub_category(filter_sub: str = None) -> list[dict]:
+    """All item rows grouped by sub_category."""
+    if filter_sub:
+        sql = """
+            SELECT row_type, item_code, item_description, grn_no, grn_date,
+                   days, opening, receipt, issue, closing, area, item_group, sub_category
+            FROM stock_p3
+            WHERE row_type = 'item' AND sub_category ILIKE :f
+            ORDER BY sub_category, id ASC
+        """
+        return execute_sql(sql, {"f": f"%{filter_sub}%"})
+    else:
+        sql = """
+            SELECT row_type, item_code, item_description, grn_no, grn_date,
+                   days, opening, receipt, issue, closing, area, item_group, sub_category
+            FROM stock_p3
+            WHERE row_type = 'item'
+            ORDER BY sub_category, id ASC
+        """
+        return execute_sql(sql)
+
+
+def get_stock_p3_summary_by_item_group(filter_group: str = None) -> list[dict]:
+    """Item group totals only for stock_p3."""
+    if filter_group:
+        sql = """
+            SELECT 'area_total' as row_type, NULL as item_code,
+                   item_group as item_description, NULL as grn_no, NULL as grn_date,
+                   NULL as days,
+                   SUM(opening) as opening, SUM(receipt) as receipt,
+                   SUM(issue) as issue, SUM(closing) as closing,
+                   NULL as area, item_group, NULL as sub_category
+            FROM stock_p3
+            WHERE row_type = 'item' AND item_group ILIKE :f
+            GROUP BY item_group ORDER BY item_group
+        """
+        return execute_sql(sql, {"f": f"%{filter_group}%"})
+    else:
+        sql = """
+            SELECT 'area_total' as row_type, NULL as item_code,
+                   item_group as item_description, NULL as grn_no, NULL as grn_date,
+                   NULL as days,
+                   SUM(opening) as opening, SUM(receipt) as receipt,
+                   SUM(issue) as issue, SUM(closing) as closing,
+                   NULL as area, item_group, NULL as sub_category
+            FROM stock_p3
+            WHERE row_type = 'item'
+            GROUP BY item_group ORDER BY item_group
+        """
+        return execute_sql(sql)
+
+
+def get_stock_p3_summary_by_sub_category(filter_sub: str = None) -> list[dict]:
+    """Sub-category totals only for stock_p3."""
+    if filter_sub:
+        sql = """
+            SELECT 'area_total' as row_type, NULL as item_code,
+                   sub_category as item_description, NULL as grn_no, NULL as grn_date,
+                   NULL as days,
+                   SUM(opening) as opening, SUM(receipt) as receipt,
+                   SUM(issue) as issue, SUM(closing) as closing,
+                   NULL as area, NULL as item_group, sub_category
+            FROM stock_p3
+            WHERE row_type = 'item' AND sub_category ILIKE :f
+            GROUP BY sub_category ORDER BY sub_category
+        """
+        return execute_sql(sql, {"f": f"%{filter_sub}%"})
+    else:
+        sql = """
+            SELECT 'area_total' as row_type, NULL as item_code,
+                   sub_category as item_description, NULL as grn_no, NULL as grn_date,
+                   NULL as days,
+                   SUM(opening) as opening, SUM(receipt) as receipt,
+                   SUM(issue) as issue, SUM(closing) as closing,
+                   NULL as area, NULL as item_group, sub_category
+            FROM stock_p3
+            WHERE row_type = 'item'
+            GROUP BY sub_category ORDER BY sub_category
+        """
+        return execute_sql(sql)
+
+
+def get_stock_p3_grand_total() -> dict:
+    """Single grand total row across all stock_p3 items."""
+    sql = """
+        SELECT 'grand_total' as row_type, NULL as item_code,
+               'Grand Total' as item_description, NULL as grn_no, NULL as grn_date,
+               NULL as days,
+               SUM(opening) as opening, SUM(receipt) as receipt,
+               SUM(issue) as issue, SUM(closing) as closing,
+               NULL as area, NULL as item_group, NULL as sub_category
+        FROM stock_p3 WHERE row_type = 'item'
+    """
+    rows = execute_sql(sql)
+    return rows[0] if rows else {}

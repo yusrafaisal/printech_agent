@@ -49,6 +49,7 @@ type DataStatus = {
   receivable: string | null;
   payable: string | null;
   stock_p1: string | null;
+  stock_p3: string | null;
 };
 
 
@@ -125,6 +126,7 @@ export default function Home() {
     receivable: null,
     payable: null,
     stock_p1: null,
+    stock_p3: null,
   });
   const [showDataTooltip, setShowDataTooltip] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(false);
@@ -202,6 +204,7 @@ export default function Home() {
           receivable: data.receivable || null,
           payable: data.payable || null,
           stock_p1: data.stock_p1 || null,
+          stock_p3: data.stock_p3 || null,
         });
       } catch { }
     }
@@ -317,7 +320,7 @@ export default function Home() {
         filename: draftEditor.attachment,
       }),
     });
- 
+
     const updatedDraft = composeEmailDraft({
       to: draftEditor.to,
       cc: draftEditor.cc,
@@ -330,11 +333,11 @@ export default function Home() {
       prev.map((conv) =>
         conv.id === draftEditor.sessionId
           ? {
-              ...conv,
-              messages: conv.messages.map((message, idx) =>
-                idx === draftEditor.messageIndex ? { ...message, content: updatedDraft } : message
-              ),
-            }
+            ...conv,
+            messages: conv.messages.map((message, idx) =>
+              idx === draftEditor.messageIndex ? { ...message, content: updatedDraft } : message
+            ),
+          }
           : conv
       )
     );
@@ -412,6 +415,7 @@ export default function Home() {
       payable: "Ask about suppliers, bills, payment vouchers...",
       sales_tax: "Ask about sales tax invoices, find by customer or date...",
       stock_p1: "Ask about stock items, areas, movement, closing balances...",
+      stock_p3: "Ask about stock items, item groups, movement, closing balances...",
     };
     return {
       title: "Finance Assistant",
@@ -811,7 +815,7 @@ export default function Home() {
   if (!user) return null;
 
   const atConvLimit = conversations.length >= MAX_CONVERSATIONS;
-  const hasAnyData = dataStatus.receivable || dataStatus.payable || dataStatus.stock_p1;
+  const hasAnyData = dataStatus.receivable || dataStatus.payable || dataStatus.stock_p1 || dataStatus.stock_p3;
   const hasReceivableAgent = user?.agents?.includes("receivable");
   const hasPayableAgent = user?.agents?.includes("payable");
   const isLastAssistant = (msgs: Message[]) => msgs.length > 0 && msgs[msgs.length - 1].role === "assistant";
@@ -977,7 +981,9 @@ export default function Home() {
                           ? "Sales Tax"
                           : agent === "stock_p1"
                             ? "Stock Report - P1"
-                          : agent}
+                            : agent === "stock_p3"
+                              ? "Stock Report - P3"
+                              : agent}
                   </option>
                 ))}
               </select>
@@ -1035,6 +1041,15 @@ export default function Home() {
                           <div>
                             <p className="text-xs text-white/50 leading-none mb-0.5">Stock P1</p>
                             <p className="text-xs text-white font-medium">{formatTimestamp(dataStatus.stock_p1)}</p>
+                          </div>
+                        </div>
+                      )}
+                      {user?.agents?.includes("stock_p3") && dataStatus.stock_p3 && (
+                        <div className="flex items-start gap-2">
+                          <span className="w-1.5 h-1.5 rounded-full bg-green-400 shrink-0 mt-1" />
+                          <div>
+                            <p className="text-xs text-white/50 leading-none mb-0.5">Stock P3</p>
+                            <p className="text-xs text-white font-medium">{formatTimestamp(dataStatus.stock_p3)}</p>
                           </div>
                         </div>
                       )}
@@ -1460,11 +1475,10 @@ export default function Home() {
               <div className="flex gap-1.5 flex-wrap">
                 <button
                   onClick={() => setSelectedTool((prev) => (prev === "find" ? null : "find"))}
-                  className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-xs border transition-all ${
-                    selectedTool === "find"
-                      ? "bg-white text-black border-white font-medium"
-                      : "bg-white/5 text-white/50 border-white/10 hover:border-white/25"
-                  }`}
+                  className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-xs border transition-all ${selectedTool === "find"
+                    ? "bg-white text-black border-white font-medium"
+                    : "bg-white/5 text-white/50 border-white/10 hover:border-white/25"
+                    }`}
                 >
                   <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                     <circle cx="11" cy="11" r="8" />
@@ -1474,11 +1488,10 @@ export default function Home() {
                 </button>
                 <button
                   onClick={() => setSelectedTool((prev) => (prev === "email" ? null : "email"))}
-                  className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-xs border transition-all ${
-                    selectedTool === "email"
-                      ? "bg-white text-black border-white font-medium"
-                      : "bg-white/5 text-white/50 border-white/10 hover:border-white/25"
-                  }`}
+                  className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-xs border transition-all ${selectedTool === "email"
+                    ? "bg-white text-black border-white font-medium"
+                    : "bg-white/5 text-white/50 border-white/10 hover:border-white/25"
+                    }`}
                 >
                   <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                     <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z" />
@@ -1491,11 +1504,10 @@ export default function Home() {
               <div className="flex gap-1.5 flex-wrap">
                 <button
                   onClick={() => setSelectedTool((prev) => (prev === "pdf" ? null : "pdf"))}
-                  className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-xs border transition-all ${
-                    selectedTool === "pdf"
-                      ? "bg-white text-black border-white font-medium"
-                      : "bg-white/5 text-white/50 border-white/10 hover:border-white/25"
-                  }`}
+                  className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-xs border transition-all ${selectedTool === "pdf"
+                    ? "bg-white text-black border-white font-medium"
+                    : "bg-white/5 text-white/50 border-white/10 hover:border-white/25"
+                    }`}
                 >
                   <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                     <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
@@ -1505,11 +1517,10 @@ export default function Home() {
                 </button>
                 <button
                   onClick={() => setSelectedTool((prev) => (prev === "email" ? null : "email"))}
-                  className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-xs border transition-all ${
-                    selectedTool === "email"
-                      ? "bg-white text-black border-white font-medium"
-                      : "bg-white/5 text-white/50 border-white/10 hover:border-white/25"
-                  }`}
+                  className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-xs border transition-all ${selectedTool === "email"
+                    ? "bg-white text-black border-white font-medium"
+                    : "bg-white/5 text-white/50 border-white/10 hover:border-white/25"
+                    }`}
                 >
                   <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                     <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z" />

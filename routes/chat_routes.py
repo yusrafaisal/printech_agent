@@ -17,6 +17,7 @@ from database import get_engine
 from config import MAX_CONVERSATIONS, MAX_MESSAGES_PER_CONVERSATION
 from tools.email import send_email, cancel_email, get_draft, capture_draft_from_llm_output
 from agents.stock_p1_agent import run_agent_stream as run_stock_p1_stream
+from agents.stock_p3_agent import run_agent_stream as run_stock_p3_stream
 
 router = APIRouter(tags=["chat"])
 
@@ -118,6 +119,8 @@ def _get_agent(agent_type: str):
         return run_agent_stream
     elif agent_type == "stock_p1":
         return run_stock_p1_stream
+    elif agent_type == "stock_p3":
+        return run_stock_p3_stream
     return None
 
 
@@ -260,8 +263,9 @@ async def update_draft(session_id: str, req: UpdateDraftRequest, current_user: d
 async def last_updated():
     return {
         "receivable": _read_last_updated("last_updated.txt"),
-        "payable": _read_last_updated("last_updated_payables.txt"),
-        "stock_p1": _read_last_updated("last_updated_stock_p1.txt"),
+        "payable":    _read_last_updated("last_updated_payables.txt"),
+        "stock_p1":   _read_last_updated("last_updated_stock_p1.txt"),
+        "stock_p3":   _read_last_updated("last_updated_stock_p3.txt"),
     }
 
 

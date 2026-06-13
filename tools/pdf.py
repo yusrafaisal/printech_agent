@@ -1308,9 +1308,11 @@ wrap_bold  = ParagraphStyle("wrapb", fontName="Helvetica-Bold", fontSize=7, lead
 def generate_stock_p1_pdf(
     rows: list,
     report_date: str = None,
-    group_by: str = "area",   # "area" | "item_group" | "sub_category"
+    group_by: str = "area",
     is_summary: bool = False,
-) -> tuple[str, str, str]:
+    report_title: str = None,   
+    prefix: str = "stock_p1",  
+) -> tuple[str, str, str]: 
     """
     ERP-style Item Trial Balance PDF for Plant 1.
 
@@ -1319,10 +1321,11 @@ def generate_stock_p1_pdf(
         report_date: "DD/MM/YYYY" string (defaults to today)
         group_by:    "area" | "item_group" | "sub_category"
         is_summary:  True = only show group totals, False = show item rows + totals
+        report_title: Optional custom title to display below company name (defaults to "ITEM TRIAL BALANCE")
     Returns:
         (filepath, filename, url)
     """
-    filename  = f"stock_p1_{str(uuid.uuid4())[:8]}.pdf"
+    filename = f"{prefix}_{uuid.uuid4().hex[:8]}.pdf"
     doc, filepath = _new_doc(filename)
     doc.pagesize = A4
     doc.leftMargin = 15 * mm
