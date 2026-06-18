@@ -42,6 +42,7 @@ export default function AdminPage() {
     access_sales_tax: false,
     access_stock_p1: false,
     access_stock_p3: false,
+    access_sale_order_p1: false,
   });
   const [userError, setUserError] = useState("");
   const [userSuccess, setUserSuccess] = useState("");
@@ -84,7 +85,7 @@ export default function AdminPage() {
     if (!userForm.password) return setUserError("Password is required.");
     if (userForm.password !== userForm.confirm_password)
       return setUserError("Passwords do not match.");
-    if (!userForm.access_receivable && !userForm.access_payable && !userForm.access_sales_tax && !userForm.access_stock_p1 && !userForm.access_stock_p3)
+    if (!userForm.access_receivable && !userForm.access_payable && !userForm.access_sales_tax && !userForm.access_stock_p1 && !userForm.access_stock_p3 && !userForm.access_sale_order_p1)
       return setUserError("Please select at least one agent.");
 
     const agents: string[] = [];
@@ -93,6 +94,7 @@ export default function AdminPage() {
     if (userForm.access_sales_tax) agents.push("sales_tax");
     if (userForm.access_stock_p1) agents.push("stock_p1");
     if (userForm.access_stock_p3) agents.push("stock_p3");
+    if (userForm.access_sale_order_p1) agents.push("sale_order_p1");
 
     setUserLoading(true);
     try {
@@ -139,6 +141,7 @@ export default function AdminPage() {
         access_sales_tax: false,
         access_stock_p1: false,
         access_stock_p3: false,
+        access_sale_order_p1: false,
       });
     } catch {
       setUserError("Could not connect to server.");
@@ -352,10 +355,10 @@ export default function AdminPage() {
                 }}
                 placeholder="••••••••"
                 className={`w-full bg-white/5 border rounded-xl px-3 py-2.5 text-sm text-white placeholder-white/20 outline-none transition-colors ${userForm.confirm_password && userForm.password !== userForm.confirm_password
-                    ? "border-red-500/50"
-                    : userForm.confirm_password && userForm.password === userForm.confirm_password
-                      ? "border-green-500/50"
-                      : "border-white/10 focus:border-white/30"
+                  ? "border-red-500/50"
+                  : userForm.confirm_password && userForm.password === userForm.confirm_password
+                    ? "border-green-500/50"
+                    : "border-white/10 focus:border-white/30"
                   }`}
               />
               {userForm.confirm_password &&
@@ -378,12 +381,12 @@ export default function AdminPage() {
 
                 {/* Aging Receivables */}
                 <label className={`flex items-center gap-3 p-3 rounded-xl border cursor-pointer transition-all ${userForm.access_receivable
-                    ? "border-blue-500/50 bg-blue-500/10"
-                    : "border-white/10 bg-white/5 hover:border-white/20"
+                  ? "border-blue-500/50 bg-blue-500/10"
+                  : "border-white/10 bg-white/5 hover:border-white/20"
                   }`}>
                   <div className={`w-4 h-4 rounded border-2 flex items-center justify-center shrink-0 transition-all ${userForm.access_receivable
-                      ? "border-blue-400 bg-blue-400"
-                      : "border-white/30"
+                    ? "border-blue-400 bg-blue-400"
+                    : "border-white/30"
                     }`}>
                     {userForm.access_receivable && (
                       <svg width="10" height="10" viewBox="0 0 12 12" fill="none">
@@ -410,12 +413,12 @@ export default function AdminPage() {
 
                 {/* Aging Payables */}
                 <label className={`flex items-center gap-3 p-3 rounded-xl border cursor-pointer transition-all ${userForm.access_payable
-                    ? "border-purple-500/50 bg-purple-500/10"
-                    : "border-white/10 bg-white/5 hover:border-white/20"
+                  ? "border-purple-500/50 bg-purple-500/10"
+                  : "border-white/10 bg-white/5 hover:border-white/20"
                   }`}>
                   <div className={`w-4 h-4 rounded border-2 flex items-center justify-center shrink-0 transition-all ${userForm.access_payable
-                      ? "border-purple-400 bg-purple-400"
-                      : "border-white/30"
+                    ? "border-purple-400 bg-purple-400"
+                    : "border-white/30"
                     }`}>
                     {userForm.access_payable && (
                       <svg width="10" height="10" viewBox="0 0 12 12" fill="none">
@@ -442,12 +445,12 @@ export default function AdminPage() {
 
                 {/* Sales Tax Invoices */}
                 <label className={`flex items-center gap-3 p-3 rounded-xl border cursor-pointer transition-all ${userForm.access_sales_tax
-                    ? "border-emerald-500/50 bg-emerald-500/10"
-                    : "border-white/10 bg-white/5 hover:border-white/20"
+                  ? "border-emerald-500/50 bg-emerald-500/10"
+                  : "border-white/10 bg-white/5 hover:border-white/20"
                   }`}>
                   <div className={`w-4 h-4 rounded border-2 flex items-center justify-center shrink-0 transition-all ${userForm.access_sales_tax
-                      ? "border-emerald-400 bg-emerald-400"
-                      : "border-white/30"
+                    ? "border-emerald-400 bg-emerald-400"
+                    : "border-white/30"
                     }`}>
                     {userForm.access_sales_tax && (
                       <svg width="10" height="10" viewBox="0 0 12 12" fill="none">
@@ -474,8 +477,8 @@ export default function AdminPage() {
 
                 {/* Stock Report P1 */}
                 <label className={`flex items-center gap-3 p-3 rounded-xl border cursor-pointer transition-all ${userForm.access_stock_p1
-                    ? "border-amber-500/50 bg-amber-500/10"
-                    : "border-white/10 bg-white/5 hover:border-white/20"
+                  ? "border-amber-500/50 bg-amber-500/10"
+                  : "border-white/10 bg-white/5 hover:border-white/20"
                   }`}>
                   <div className={`w-4 h-4 rounded border-2 flex items-center justify-center shrink-0 transition-all ${userForm.access_stock_p1 ? "border-amber-400 bg-amber-400" : "border-white/30"
                     }`}>
@@ -501,8 +504,8 @@ export default function AdminPage() {
                 </label>
                 {/* Stock Report P3 */}
                 <label className={`flex items-center gap-3 p-3 rounded-xl border cursor-pointer transition-all ${userForm.access_stock_p3
-                    ? "border-green-500/50 bg-green-500/10"
-                    : "border-white/10 bg-white/5 hover:border-white/20"
+                  ? "border-green-500/50 bg-green-500/10"
+                  : "border-white/10 bg-white/5 hover:border-white/20"
                   }`}>
                   <div className={`w-4 h-4 rounded border-2 flex items-center justify-center shrink-0 transition-all ${userForm.access_stock_p3 ? "border-green-400 bg-green-400" : "border-white/30"
                     }`}>
@@ -526,7 +529,26 @@ export default function AdminPage() {
                     <p className="text-xs text-white/40">Item trial balance, stock movement, PT-3</p>
                   </div>
                 </label>
-
+                {/* Sale Orders P1 */}
+                <label className={`flex items-center gap-3 p-3 rounded-xl border cursor-pointer transition-all ${userForm.access_sale_order_p1
+                  ? "border-cyan-500/50 bg-cyan-500/10"
+                  : "border-white/10 bg-white/5 hover:border-white/20"
+                  }`}>
+                  <div className={`w-4 h-4 rounded border-2 flex items-center justify-center shrink-0 transition-all ${userForm.access_sale_order_p1 ? "border-cyan-400 bg-cyan-400" : "border-white/30"}`}>
+                    {userForm.access_sale_order_p1 && (
+                      <svg width="10" height="10" viewBox="0 0 12 12" fill="none">
+                        <path d="M2 6l3 3 5-5" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                    )}
+                  </div>
+                  <input type="checkbox" className="hidden" checked={userForm.access_sale_order_p1}
+                    onChange={(e) => { setUserForm((p) => ({ ...p, access_sale_order_p1: e.target.checked })); setUserError(""); setUserSuccess(""); }}
+                  />
+                  <div>
+                    <p className="text-sm text-white font-medium">Sale Orders — Plant 1</p>
+                    <p className="text-xs text-white/40">Order listing, dispatch status, overdue tracking</p>
+                  </div>
+                </label>
               </div>
 
               {/* Access scope preview */}
@@ -540,6 +562,7 @@ export default function AdminPage() {
                       userForm.access_sales_tax ? "Sales Tax" : null,
                       userForm.access_stock_p1 ? "Stock P1" : null,
                       userForm.access_stock_p3 ? "Stock P3" : null,
+                      userForm.access_sale_order_p1 ? "Sale Orders P1" : null,
                     ].filter(Boolean).join(" + ")}
                   </span>
                 </p>

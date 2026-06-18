@@ -3,7 +3,7 @@
 ## Purpose
 This project is a full-stack internal assistant for PrintTech Packages (Pvt.) Ltd. It provides:
 - A FastAPI backend that authenticates users, stores chat history, and streams agent responses over SSE.
-- LangGraph/LangChain ReAct agents for Accounts Receivable, Accounts Payable, Sales Tax invoice PDF search, and Stock P1 (Item Trial Balance).
+- LangGraph/LangChain ReAct agents for Accounts Receivable, Accounts Payable, Sales Tax invoice PDF search, Stock P1 (Item Trial Balance - Plant 1), and Stock P3 (Item Trial Balance - Plant 3 / PT-3).
 - A Next.js frontend that exposes the chat UI, admin user creation, login, and draft email actions.
 - Utilities to load ERP Excel aging reports into PostgreSQL and watch for ERP file changes.
 
@@ -19,7 +19,9 @@ This document is meant to be handed to an AI so it can quickly understand curren
 - tools/: SQL execution, PDF generation, email draft/send logic, invoice finder.
 - load_receivables_to_postgres.py: Parse ERP receivables Excel into PostgreSQL.
 - load_payables_to_postgres.py: Parse ERP payables Excel into PostgreSQL.
-- watcher.py: Watches network drive and auto-loads receivables/payables on change.
+- load_stock_p1_to_postgres.py: Parse ERP Item Trial Balance Excel (Plant 1) into PostgreSQL.
+- load_stock_p3_to_postgres.py: Parse ERP Item Trial Balance Excel (Plant 3 / PT-3) into PostgreSQL.
+- watcher.py: Watches network drive and auto-loads receivables/payables/stock on change.
 - printtech-ui/: Next.js frontend.
 - generated_pdfs/: PDF output directory (served over /documents).
 
@@ -70,7 +72,8 @@ Tables created:
   - Returns an admin token valid for ~8 hours.
 - User signup (admin only):
   - POST /auth/signup with Bearer admin token.
-  - Requires agent list (receivable, payable, sales_tax).
+  - Requires agent list (receivable, payable, sales_tax, stock_p1, stock_p3).
+  - VALID_AGENTS in auth.py controls which agent names are accepted.
 - User login:
   - POST /auth/login with employee_id and password.
   - Returns JWT containing user identity and allowed agents list.
@@ -102,7 +105,7 @@ Tables created:
   - GET /last-updated (see Runtime Notes and Gaps section for behavior)
 
 ### Agents
-All three agents are implemented and wired in chat_routes.py.
+All five agents are implemented and wired in chat_routes.py.
 
 - Receivable agent: agents/receivable_agent.py
   - Tools: query_receivables, fuzzy_search, generate_pdf, generate_full_report, draft_email.
@@ -117,8 +120,12 @@ All three agents are implemented and wired in chat_routes.py.
   - Behavior: searches invoice PDFs directly on ERP network folders using file names and optional pdfplumber text search.
 
 - Stock P1 agent: agents/stock_p1_agent.py
-  - Tools: query_stock_p1, fuzzy_search_stock_p1, generate_pdf, generate_full_report, draft_email.
-  - Behavior: always query DB first for questions, full/complete reports go straight to PDF, uses grouping/summary report types, never sends email automatically.
+  - Tools: query_stock_p1, fuzzy_search_stock_p1, generate_pdf, generate_structured_report, draft_email.
+  - Behavior: always query DB first for questions, full/complete reports go straight to PDF, uses area/item_group/sub_category grouping and summary report types, never sends email automatically.
+
+- Stock P3 agent: agents/stock_p3_agent.py
+  - Tools: query_stock_p3, fuzzy_search_stock_p3, generate_pdf, generate_structured_report, draft_email.
+  - Behavior: same as Stock P1 except no area-based grouping (area column is partially populated and unreliable). Complete report returns flat rows in DB order. Grouping only by item_group or sub_category. Table: stock_p3. Timestamp: last_updated_stock_p3.txt.
 
 ### Tools
 - tools/sql.py
@@ -130,14 +137,17 @@ All three agents are implemented and wired in chat_routes.py.
     get_stock_p1_detailed_by_area, get_stock_p1_detailed_by_item_group, get_stock_p1_detailed_by_sub_category,
     get_stock_p1_summary_by_area, get_stock_p1_summary_by_item_group, get_stock_p1_summary_by_sub_category,
     get_stock_p1_grand_total.
-  - Schema hints for the LLM in RECEIVABLES_SCHEMA and PAYABLES_SCHEMA.
-  - Schema hints for the LLM in STOCK_P1_SCHEMA.
+  - Stock P3 helpers: fuzzy_name_search_stock_p3, get_stock_p3_all_items_flat,
+    get_stock_p3_detailed_by_item_group, get_stock_p3_detailed_by_sub_category,
+    get_stock_p3_summary_by_item_group, get_stock_p3_summary_by_sub_category,
+    get_stock_p3_grand_total.
+  - Schema hints for the LLM in RECEIVABLES_SCHEMA, PAYABLES_SCHEMA, STOCK_P1_SCHEMA, STOCK_P3_SCHEMA.
 
 - tools/pdf.py
   - generate_receivables_pdf: ERP-style invoice PDF for aging rows.
   - generate_payables_pdf: ERP-style payables PDF for aging rows.
   - generate_generic_pdf: generic table PDF for any query.
-  - generate_stock_p1_pdf: ERP-style Item Trial Balance PDF for Stock P1.
+  - generate_stock_p1_pdf: ERP-style Item Trial Balance PDF for Stock P1 and Stock P3 (reused via prefix="stock_p3" and report_title parameters).
   - All PDFs saved to generated_pdfs/ and served by /documents/{filename}.
   - BASE_URL used to build download links.
 
@@ -158,6 +168,8 @@ All three agents are implemented and wired in chat_routes.py.
   - On file change, triggers loaders:
     - load_receivables_to_postgres.py
     - load_payables_to_postgres.py
+    - load_stock_p1_to_postgres.py (fin_itemtrialbalance_52.xls)
+    - load_stock_p3_to_postgres.py (fin_itemtrialbalance_pt3.xls)
   - Backs up changed files to C:\printech-reports\processed.
   - Polling fallback every 5 minutes + daily PDF cleanup.
   - Note: watcher.py currently contains hard-coded network credentials.
@@ -210,6 +222,21 @@ The frontend chooses API base as:
   - Loads into aging_payables.
   - Updates last_updated_payables.txt (used by the API).
 
+### Stock P1
+- load_stock_p1_to_postgres.py
+  - Reads ERP Excel export (fin_itemtrialbalance_52.xls), detects header row, maps columns.
+  - Parses row types: item, area_total, grand_total.
+  - Area headers (e.g. "00 - TRANSIT") tracked via regex to assign area to item rows.
+  - Loads into stock_p1 table.
+  - Updates last_updated_stock_p1.txt.
+
+### Stock P3
+- load_stock_p3_to_postgres.py
+  - Reads ERP Excel export (fin_itemtrialbalance_pt3.xls), detects header row, maps columns.
+  - Parses row types: item, grand_total. No area header rows — area comes directly from row's area column (may be NULL).
+  - Loads into stock_p3 table.
+  - Updates last_updated_stock_p3.txt.
+
 ## External Services and Dependencies
 - Azure OpenAI for LLM.
 - Azure Whisper for speech-to-text (via /transcribe).
@@ -227,6 +254,8 @@ Important for an AI to understand actual behavior vs planned behavior:
 - sales_tax invoice lookup depends on ERP network drive access and pdfplumber; failures show as
   "ERP network drive not accessible" errors.
 - /chat/{session_id}/draft/send ignores the request body and sends whatever draft is currently stored in memory.
+- stock_p3 area column is partially populated; agent system prompt explicitly warns against grouping by area and redirects to item_group or sub_category.
+- generate_stock_p1_pdf is reused for Stock P3 PDFs via prefix="stock_p3" parameter; report_title parameter is accepted but not rendered in the PDF header.
 
 ## Typical Local Run (Windows)
 Backend (from repo root):
@@ -243,7 +272,11 @@ Watcher (optional):
 - Add new agents:
   - Create agents/<name>_agent.py with LangGraph tooling.
   - Add tool schemas in tools/sql.py or new tool modules.
-  - Wire in chat_routes.py _get_agent and update VALID_AGENTS.
+  - Wire in chat_routes.py _get_agent and update VALID_AGENTS in auth.py.
+  - Add loader script load_<name>_to_postgres.py and wire into watcher.py.
+  - Add access checkbox in printtech-ui/app/admin/page.tsx.
+  - Add agent label in dropdown and data status tooltip in printtech-ui/app/page.tsx.
+  - Update /last-updated endpoint in chat_routes.py.
 
 - Expand sales tax search:
   - Add DB-based caching or invoice metadata indexing for faster search.

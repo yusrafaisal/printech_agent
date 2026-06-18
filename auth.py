@@ -22,7 +22,7 @@ DB_URL = f"postgresql+psycopg2://{os.getenv('DB_USER')}:{os.getenv('DB_PASSWORD'
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto", bcrypt__rounds=12)
 bearer_scheme = HTTPBearer()
 
-VALID_AGENTS = ["receivable", "payable", "sales_tax", "stock_p1", "stock_p3"]
+VALID_AGENTS = ["receivable", "payable", "sales_tax", "stock_p1", "stock_p3", "sale_order_p1"]
 
 
 def get_engine():
@@ -39,14 +39,14 @@ def create_users_table():
                 first_name VARCHAR(100) NOT NULL,
                 last_name VARCHAR(100) NOT NULL,
                 password_hash VARCHAR(255) NOT NULL,
-                access_scope VARCHAR(100) DEFAULT 'receivable,payable,sales_tax,stock_p1,stock_p3',
+                access_scope VARCHAR(100) DEFAULT 'receivable,payable,sales_tax,stock_p1,stock_p3,sale_order_p1',
                 created_at TIMESTAMP DEFAULT NOW(),
                 last_login TIMESTAMP
             )
         """))
         # Migrate old scope values if column already exists
         conn.execute(text("""
-            UPDATE users SET access_scope = 'receivable,payable,sales_tax,stock_p1' 
+            UPDATE users SET access_scope = 'receivable,payable,sales_tax,stock_p1,stock_p3,sale_order_p1' 
             WHERE access_scope = 'both'
         """))
         conn.commit()

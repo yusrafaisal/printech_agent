@@ -50,6 +50,7 @@ type DataStatus = {
   payable: string | null;
   stock_p1: string | null;
   stock_p3: string | null;
+  sale_order_p1: string | null;  // ← add
 };
 
 
@@ -58,11 +59,11 @@ const normalizePdfLinks = (text: string, apiBase: string): string => {
   const base = apiBase.replace(/\/$/, "");
   return text
     .replace(
-      /\]\(sandbox:\/documents\/((?:inv_|receivables_|payables_|generic_)[A-Za-z0-9_-]+\.pdf)\)/g,
+      /\]\(sandbox:\/documents\/((?:inv_|receivables_|payables_|generic_|stock_p1_|stock_p3_|sale_order_p1_)[A-Za-z0-9_-]+\.pdf)\)/g,
       `](${base}/documents/$1)`
     )
     .replace(
-      /\]\(\/documents\/((?:inv_|receivables_|payables_|generic_)[A-Za-z0-9_-]+\.pdf)\)/g,
+      /\]\(\/documents\/((?:inv_|receivables_|payables_|generic_|stock_p1_|stock_p3_|sale_order_p1_)[A-Za-z0-9_-]+\.pdf)\)/g,
       `](${base}/documents/$1)`
     );
 };
@@ -127,6 +128,7 @@ export default function Home() {
     payable: null,
     stock_p1: null,
     stock_p3: null,
+    sale_order_p1: null,
   });
   const [showDataTooltip, setShowDataTooltip] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(false);
@@ -205,6 +207,7 @@ export default function Home() {
           payable: data.payable || null,
           stock_p1: data.stock_p1 || null,
           stock_p3: data.stock_p3 || null,
+          sale_order_p1: data.sale_order_p1 || null,
         });
       } catch { }
     }
@@ -781,7 +784,6 @@ export default function Home() {
           const data = await res.json();
           if (data.transcript?.trim()) {
             setInput(data.transcript);
-            await streamMessage(data.transcript.trim());
           } else {
             setInput("");
           }
@@ -815,7 +817,7 @@ export default function Home() {
   if (!user) return null;
 
   const atConvLimit = conversations.length >= MAX_CONVERSATIONS;
-  const hasAnyData = dataStatus.receivable || dataStatus.payable || dataStatus.stock_p1 || dataStatus.stock_p3;
+  const hasAnyData = dataStatus.receivable || dataStatus.payable || dataStatus.stock_p1 || dataStatus.stock_p3 || dataStatus.sale_order_p1;
   const hasReceivableAgent = user?.agents?.includes("receivable");
   const hasPayableAgent = user?.agents?.includes("payable");
   const isLastAssistant = (msgs: Message[]) => msgs.length > 0 && msgs[msgs.length - 1].role === "assistant";
@@ -905,7 +907,7 @@ export default function Home() {
                   </button>
                   <button
                     onClick={(e) => deleteConversation(conv.id, e)}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 transition-opacity text-white/30 hover:text-white/80 p-1 rounded"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 opacity-80 group-hover:opacity-100 transition-opacity text-white/30 hover:text-white/80 p-1 rounded"
                     title="Delete conversation"
                   >
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -983,7 +985,10 @@ export default function Home() {
                             ? "Stock Report - P1"
                             : agent === "stock_p3"
                               ? "Stock Report - P3"
-                              : agent}
+                              : agent === "sale_order_p1"
+                                ? "Sale Orders - P1"
+                                : agent
+                    }
                   </option>
                 ))}
               </select>
@@ -1016,7 +1021,7 @@ export default function Home() {
                 {showDataTooltip && (
                   <div className="absolute top-full left-0 mt-2 z-50 bg-[#111] border border-white/15 rounded-xl p-3 shadow-xl min-w-[220px]">
                     <p className="text-xs text-white/40 font-medium uppercase tracking-wider mb-2">Last updated</p>
-                    <div className="space-y-2">
+                    <div className="space-y-2 max-h-48 overflow-y-auto">
                       {hasReceivableAgent && (
                         <div className="flex items-start gap-2">
                           <span className="w-1.5 h-1.5 rounded-full bg-blue-400 shrink-0 mt-1" />
@@ -1053,6 +1058,15 @@ export default function Home() {
                           </div>
                         </div>
                       )}
+                      {user?.agents?.includes("sale_order_p1") && dataStatus.sale_order_p1 && (
+                        <div className="flex items-start gap-2">
+                          <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 shrink-0 mt-1" />
+                          <div>
+                            <p className="text-xs text-white/50 leading-none mb-0.5">Sale Orders P1</p>
+                            <p className="text-xs text-white font-medium">{formatTimestamp(dataStatus.sale_order_p1)}</p>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}
@@ -1082,7 +1096,7 @@ export default function Home() {
                 {showDataTooltip && (
                   <div className="absolute top-full right-0 mt-2 z-50 bg-[#111] border border-white/15 rounded-xl p-3 shadow-xl min-w-[200px]">
                     <p className="text-xs text-white/40 font-medium uppercase tracking-wider mb-2">Last updated</p>
-                    <div className="space-y-2">
+                    <div className="space-y-2 max-h-48 overflow-y-auto">
                       {hasReceivableAgent && (
                         <div className="flex items-start gap-2">
                           <span className="w-1.5 h-1.5 rounded-full bg-blue-400 shrink-0 mt-1" />
@@ -1107,6 +1121,24 @@ export default function Home() {
                           <div>
                             <p className="text-xs text-white/50 leading-none mb-0.5">Stock P1</p>
                             <p className="text-xs text-white font-medium">{formatTimestamp(dataStatus.stock_p1)}</p>
+                          </div>
+                        </div>
+                      )}
+                      {user?.agents?.includes("stock_p3") && dataStatus.stock_p3 && (
+                        <div className="flex items-start gap-2">
+                          <span className="w-1.5 h-1.5 rounded-full bg-green-400 shrink-0 mt-1" />
+                          <div>
+                            <p className="text-xs text-white/50 leading-none mb-0.5">Stock P3</p>
+                            <p className="text-xs text-white font-medium">{formatTimestamp(dataStatus.stock_p3)}</p>
+                          </div>
+                        </div>
+                      )}
+                      {user?.agents?.includes("sale_order_p1") && dataStatus.sale_order_p1 && (
+                        <div className="flex items-start gap-2">
+                          <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 shrink-0 mt-1" />
+                          <div>
+                            <p className="text-xs text-white/50 leading-none mb-0.5">Sale Orders P1</p>
+                            <p className="text-xs text-white font-medium">{formatTimestamp(dataStatus.sale_order_p1)}</p>
                           </div>
                         </div>
                       )}

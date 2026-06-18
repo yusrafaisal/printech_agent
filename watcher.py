@@ -17,6 +17,7 @@ from load_receivables_to_postgres import load_receivables_report
 from load_payables_to_postgres import load_payables_report
 from load_stock_p1_to_postgres import load_stock_p1_report
 from load_stock_p3_to_postgres import load_stock_p3_report
+from load_sale_orders_p1_to_postgres import load_sale_orders_p1_report
 from tools.pdf import cleanup_pdf_folder
 from watchdog.observers.polling import PollingObserver
 from watchdog.events import FileSystemEventHandler
@@ -37,6 +38,7 @@ RECEIVABLE_FILE = "fgl_agingreceivable.xls"
 PAYABLE_FILE    = "fgl_agingpayable.xls"
 STOCK_P1_FILE   = "fin_itemtrialbalance_52.xls"
 STOCK_P3_FILE   = "fin_itemtrialbalance_pt3.xls"
+SALE_ORDER_P1_FILE = "fin_saleorderlog.xls"
 BACKUP_FOLDER   = r"C:\printech-reports\processed"
 POLL_INTERVAL_S = 5 * 60  # 5 minutes
 # ─────────────────────────────────────────────────────
@@ -87,6 +89,9 @@ class ReportChangeHandler(FileSystemEventHandler):
         elif filename == STOCK_P3_FILE.lower():
             print(f"\n[{now}] Watchdog detected change: STOCK P3")
             _do_load(event.src_path, load_stock_p3_report, STOCK_P3_FILE, "STOCK P3")
+        elif filename == SALE_ORDER_P1_FILE.lower():
+            print(f"\n[{now}] Watchdog detected change: SALE ORDERS P1")
+            _do_load(event.src_path, load_sale_orders_p1_report, SALE_ORDER_P1_FILE, "SALE ORDERS P1")
 
 
 if __name__ == "__main__":
@@ -99,6 +104,7 @@ if __name__ == "__main__":
     print(f"  - {PAYABLE_FILE}")
     print(f"  - {STOCK_P1_FILE}")
     print(f"  - {STOCK_P3_FILE}")
+    print(f"  - {SALE_ORDER_P1_FILE}")
     print(f"Backups saved to: {BACKUP_FOLDER}")
     print(f"Poll interval: every {POLL_INTERVAL_S // 60} minutes")
     print("\nPress Ctrl+C to stop.\n")
@@ -115,7 +121,7 @@ if __name__ == "__main__":
     last_pay_mtime  = 0
     last_stock_p1_mtime = 0
     last_stock_p3_mtime = 0
-
+    last_sale_order_p1_mtime = 0
     cleanup_interval_s = 24 * 60 * 60
     last_cleanup_at    = time.monotonic()
     cleanup_pdf_folder()
@@ -165,7 +171,6 @@ if __name__ == "__main__":
                         print(f"[POLL] STOCK P1 unchanged")
                 except Exception as e:
                     print(f"[POLL] Error checking STOCK P1: {e}")
-                
                 stock_p3_path = os.path.join(WATCH_FOLDER, STOCK_P3_FILE)
                 try:
                     mtime = os.path.getmtime(stock_p3_path)
@@ -177,6 +182,17 @@ if __name__ == "__main__":
                         print(f"[POLL] STOCK P3 unchanged")
                 except Exception as e:
                     print(f"[POLL] Error checking STOCK P3: {e}")
+                sale_order_p1_path = os.path.join(WATCH_FOLDER, SALE_ORDER_P1_FILE)
+                try:
+                    mtime = os.path.getmtime(sale_order_p1_path)
+                    if mtime != last_sale_order_p1_mtime:
+                        last_sale_order_p1_mtime = mtime
+                        print(f"[POLL] Change detected: SALE ORDERS P1")
+                        _do_load(sale_order_p1_path, load_sale_orders_p1_report, SALE_ORDER_P1_FILE, "SALE ORDERS P1")
+                    else:
+                        print(f"[POLL] SALE ORDERS P1 unchanged")
+                except Exception as e:
+                    print(f"[POLL] Error checking SALE ORDERS P1: {e}")
 
             # ── Daily PDF cleanup ──
             if now_m - last_cleanup_at >= cleanup_interval_s:
