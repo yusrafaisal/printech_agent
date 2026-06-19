@@ -419,10 +419,11 @@ export default function Home() {
       sales_tax: "Ask about sales tax invoices, find by customer or date...",
       stock_p1: "Ask about stock items, areas, movement, closing balances...",
       stock_p3: "Ask about stock items, item groups, movement, closing balances...",
+      sale_order_p1: "Ask about sale orders, customers, items, and status...",
     };
     return {
-      title: "Finance Assistant",
-      subtitle: "Ask anything about Printech financials.",
+      title: "Printech Assistant",
+      subtitle: "How can I help you today?",
       placeholder: placeholders[selectedAgent] || "Ask a question...",
     };
   }
