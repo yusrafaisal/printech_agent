@@ -542,11 +542,11 @@ def generate_receivables_pdf(
 
 # ── RECEIVABLES SUMMARY PDF ──
 
-SUMMARY_REC_COL_WIDTHS = [30*mm, 60*mm, 12*mm, 26*mm, 26*mm, 22*mm, 22*mm, 22*mm, 22*mm, 26*mm]
+SUMMARY_REC_COL_WIDTHS = [75*mm, 8*mm, 12*mm, 26*mm, 26*mm, 22*mm, 22*mm, 22*mm, 22*mm, 26*mm]
 SUMMARY_REC_HEADERS = [
     "Customer Description", "",
     "Cr.\nDays", "Inv. Amount", "Due Amount",
-    "0-30 Days", "31-60 Days", "61-90 Days", "ver 90 Days", "Balance"
+    "0-30 Days", "31-60 Days", "61-90 Days", "Over 90 Days", "Balance"
 ]
 SUMMARY_REC_NUM_COLS = list(range(2, 10))
 
@@ -585,7 +585,8 @@ def generate_receivables_summary_pdf(rows: list) -> tuple[str, str, str]:
             return "-" if f == 0 else f"{f:,.0f}"
         except Exception:
             return str(val)
-
+    wrap = ParagraphStyle("sum_wrap", parent=getSampleStyleSheet()["Normal"],
+                      fontSize=7, leading=9, wordWrap="CJK")
     for row in rows:
         rt    = str(row.get("row_type", ""))
         sname = row.get("salesman_name") or ""
@@ -604,9 +605,10 @@ def generate_receivables_summary_pdf(rows: list) -> tuple[str, str, str]:
                 table_data.append([heading, "", "", "", "", "", "", "", "", ""])
                 salesman_band_rows.append(idx)
 
+            
             cells = [
-                "",
-                cname,
+                Paragraph(f"    {cname}", wrap),   # col 0 — indent with spaces
+                "",  
                 _int_or_blank(row.get("credit_days")),
                 _summary_amt(row.get("invoice_amount")),
                 _summary_amt(row.get("due_amount")),
@@ -1604,46 +1606,43 @@ P(str(row.get("grn_no") or ""), wrap_style),
 # ─────────────────────────────────────────────────────────────────────────────
 # ── SALE ORDER P1 PDF ────────────────────
 # ─────────────────────────────────────────────────────────────────────────────
-
-# Column widths — landscape A4, matches ERP layout from screenshots
-# O.C# | O.C Date | Cus.PO No. | Code | Product Name | Dlv.Date | Remarks | Rate | Pcs Qty | Disp.Pcs | Bal.Pcs | Order Qty | Dispatch | Balance | Overdue | Status
 SO_COL_WIDTHS = [
-    18*mm,  # O.C #
-    18*mm,  # O.C Date
-    22*mm,  # Cus.PO No.
-    22*mm,  # Code
-    42*mm,  # Product Name  ← widest, wraps
-    18*mm,  # Dlv. Date
-    28*mm,  # Remarks       ← wraps
-    14*mm,  # Rate
-    13*mm,  # Pcs Qty
-    13*mm,  # Disp. Pcs
-    13*mm,  # Bal. Pcs
-    16*mm,  # Order Qty
-    16*mm,  # Dispatch
-    16*mm,  # Balance
-    14*mm,  # Over Due days
-    14*mm,  # Status
-]
+    15*mm,  # O.C #
+    16*mm,  # O.C Date
+    18*mm,  # Cus.PO No.
+    18*mm,  # Code
+    38*mm,  # Product Name
+    15*mm,  # Dlv. Date
+    20*mm,  # Remarks
+    15*mm,  # Rate
+    15*mm,  # Pcs Qty
+    14*mm,  # Disp. Pcs
+    14*mm,  # Bal. Pcs
+    15*mm,  # Order Qty
+    14*mm,  # Dispatch
+    14*mm,  # Balance
+    16*mm,  # Over Due days
+    15*mm,  # Status
+]  # ~272mm — fits in 287mm
 
 SO_HEADERS = [
     "O.C #.", "O.C Date", "Cus.PO No.", "Code", "Product Name",
     "Dlv. Date", "Remarks", "Rate",
     "Pcs Qty", "Disp. Pcs", "Bal. Pcs",
     "Order Qty", "Dispatch", "Balance",
-    "Over Due\ndays", "Status",
+    "Over Due days", "Status",
 ]
 
-# Numeric columns (right-aligned): Rate, Pcs Qty, Disp.Pcs, Bal.Pcs, Order Qty, Dispatch, Balance, Overdue
 SO_NUM_COLS = [7, 8, 9, 10, 11, 12, 13, 14]
 
-DARK_RED   = colors.HexColor("#cc0000")
-SO_GREEN   = colors.HexColor("#2e7d32")
-SO_ORANGE  = colors.HexColor("#e65100")   # for "Un-Registered" label
+DARK_RED    = colors.HexColor("#cc0000")
+SO_GREEN    = colors.HexColor("#1a7a1a")
+SO_MAROON   = colors.HexColor("#8B0000")
+SO_BLUE     = colors.HexColor("#003399")
+SO_BOX_DARK = colors.HexColor("#333333")
 
 
 def _so_fmt_num(val):
-    """Format numeric: blank if 0/None, comma-separated otherwise."""
     if val is None:
         return ""
     try:
@@ -1654,7 +1653,6 @@ def _so_fmt_num(val):
 
 
 def _so_fmt_dec(val):
-    """Rate — show decimals only if non-zero fractional part."""
     if val is None:
         return ""
     try:
@@ -1667,7 +1665,6 @@ def _so_fmt_dec(val):
 
 
 def _so_overdue_str(val):
-    """Return overdue days as-is (neg = overdue, pos = ahead)."""
     if val is None:
         return ""
     try:
@@ -1678,45 +1675,37 @@ def _so_overdue_str(val):
 
 
 def _so_draw_header(canvas, doc, date_range: str = ""):
-    """Canvas-level header drawn on every page: company name, title, date range, column headers."""
     canvas.saveState()
     page_w, page_h = landscape(A4)
-    lm = 10 * mm
 
-    # Company name
-    canvas.setFont("Helvetica-Bold", 13)
-    canvas.setFillColor(colors.HexColor("#1a3c8f"))
-    canvas.drawCentredString(page_w / 2, page_h - 14 * mm, "PRINTECH PACKAGES (Pvt.) Ltd.")
+    canvas.setFont("Helvetica-BoldOblique", 14)
+    canvas.setFillColor(colors.HexColor("#00008B"))
+    canvas.drawCentredString(page_w / 2, page_h - 14*mm, "PRINTECH PACKAGES (Pvt.) Ltd.")
 
-    # Report title
-    canvas.setFont("Helvetica-Bold", 10)
+    canvas.setFont("Helvetica-Bold", 11)
     canvas.setFillColor(BLACK)
-    canvas.drawCentredString(page_w / 2, page_h - 20 * mm, "SALE ORDER LISTING")
+    canvas.drawCentredString(page_w / 2, page_h - 20*mm, "SALE ORDER LISTING")
 
-    # Date range
-    canvas.setFont("Helvetica", 8)
-    canvas.drawCentredString(page_w / 2, page_h - 26 * mm, date_range)
-
-    # Page number (top-right)
-    canvas.setFont("Helvetica", 7)
-    canvas.setFillColor(colors.HexColor("#555555"))
-    canvas.drawRightString(page_w - lm, page_h - 14 * mm, str(canvas.getPageNumber()))
+    canvas.setFont("Helvetica-Bold", 8)
+    canvas.drawCentredString(page_w / 2, page_h - 26*mm, date_range)
 
     canvas.restoreState()
 
 
 def _so_draw_footer(canvas, doc):
-    """Canvas-level footer: system info line."""
     canvas.saveState()
     page_w, _ = landscape(A4)
     now = datetime.now()
-    footer_text = (
-        f"System : Sales  |  User : Administrator  |  "
-        f"Time Stamp : {now.strftime('%d-%b-%Y %H:%M:%S')}  |  Machine : PTP-ERP-APP"
-    )
+    _ts = now.strftime("%d-%b-%Y %H:%M:%S")
+    footer_text = f"System : Sales  |  User : Administrator  |  Time Stamp : {_ts}  |  Machine : PTP-ERP-APP"
     canvas.setFont("Helvetica", 6.5)
-    canvas.setFillColor(colors.HexColor("#555555"))
-    canvas.drawString(10 * mm, 6 * mm, footer_text)
+    canvas.setFillColor(colors.HexColor("#888888"))
+    canvas.drawString(10*mm, 6*mm, footer_text)
+
+    canvas.setFont("Helvetica", 7)
+    canvas.setFillColor(colors.HexColor("#888888"))
+    canvas.drawRightString(page_w - 10*mm, 6*mm, str(canvas.getPageNumber()))
+
     canvas.restoreState()
 
 
@@ -1725,63 +1714,66 @@ def generate_sale_order_p1_pdf(
     entity_name: str = "",
     date_range: str = "",
 ) -> tuple[str, str, str]:
-    """
-    Generate a Sale Order Listing PDF matching the ERP format.
-
-    Args:
-        rows: list of dicts from sale_orders_p1 query (may include all row_types)
-        entity_name: optional salesman/customer name for filename
-        date_range: e.g. "From Date: 01/03/2026  To Date: 16/06/2026"
-
-    Returns:
-        (filepath, filename, download_url)
-    """
     safe_entity = entity_name.replace(" ", "_")[:30] if entity_name else "all"
     filename = f"sale_order_p1_{safe_entity}_{str(uuid.uuid4())[:8]}.pdf"
-
-    # Landscape A4
     filepath = os.path.join(GENERATED_PDFS_DIR, filename)
+
     doc = SimpleDocTemplate(
         filepath, pagesize=landscape(A4),
-        rightMargin=10 * mm, leftMargin=10 * mm,
-        topMargin=34 * mm,   # leave room for canvas header (company + title + date range)
-        bottomMargin=12 * mm,
+        rightMargin=5*mm, leftMargin=5*mm,
+        topMargin=36*mm,
+        bottomMargin=14*mm,
     )
 
-    styles_map = _styles()
-
-    # Wrap styles for long-text columns
-    wrap_style = ParagraphStyle(
-        "so_wrap", parent=getSampleStyleSheet()["Normal"],
+    # ── Paragraph styles ──────────────────────────────────────────────────────
+    base_style = ParagraphStyle(
+        "so_base", parent=getSampleStyleSheet()["Normal"],
         fontSize=6.5, fontName="Helvetica", leading=8,
     )
-    wrap_bold = ParagraphStyle(
-        "so_wrap_bold", parent=getSampleStyleSheet()["Normal"],
-        fontSize=7, fontName="Helvetica-Bold", leading=9,
+    wrap_style = base_style  # alias
+
+    # Salesman: maroon, bold, 10pt, underline
+    salesman_style = ParagraphStyle(
+        "so_salesman", parent=getSampleStyleSheet()["Normal"],
+        fontSize=10, fontName="Helvetica-Bold", leading=12,
+        textColor=SO_MAROON,
+    )
+    # Registered/Un-Registered: green, bold, 8.5pt, underline
+    reg_style = ParagraphStyle(
+        "so_reg", parent=getSampleStyleSheet()["Normal"],
+        fontSize=8.5, fontName="Helvetica-Bold", leading=10,
+        textColor=SO_GREEN,
+    )
+    # Customer code-name: dark blue, bold, 8pt, underline
+    customer_style = ParagraphStyle(
+        "so_cust", parent=getSampleStyleSheet()["Normal"],
+        fontSize=8, fontName="Helvetica-Bold", leading=10,
+        textColor=SO_BLUE,
+    )
+    soh_style = ParagraphStyle(
+        "soh", parent=getSampleStyleSheet()["Normal"],
+        fontSize=7, fontName="Helvetica-Bold",
+        alignment=TA_CENTER, leading=8.5,
     )
 
     def P(text, style=None):
         return Paragraph(str(text) if text else "", style or wrap_style)
 
-    # ── Build table_data row by row ──
-    # Row 0 = column header
-    table_data = [[
-        Paragraph(h, ParagraphStyle("soh", parent=getSampleStyleSheet()["Normal"],
-                  fontSize=7, fontName="Helvetica-Bold", alignment=TA_CENTER))
-        for h in SO_HEADERS
-    ]]
+    def P_ul(text, style):
+        """Paragraph with underline via <u> tag."""
+        return Paragraph(f"<u>{text}</u>" if text else "", style)
 
-    # Track row indices for styling
-    s_salesman_hdr   = []   # bold green underlined salesman name
-    s_reg_hdr        = []   # "Registered" / "Un-Registered" label rows
-    s_customer_hdr   = []   # bold blue customer name rows
-    s_order          = []   # normal data rows
-    s_continuation   = []   # continuation rows (no O.C #)
-    s_customer_total = []   # "Total" box rows
-    s_salesman_total = []   # "Salesman Total" green box rows
-    s_grand_total    = []   # "Grand Total" bold box row
-    s_overdue_red    = []   # rows where overdue_days < 0
-    s_dashed         = []   # dashed separator below data rows
+    # ── Build table ───────────────────────────────────────────────────────────
+    table_data = [[Paragraph(h, soh_style) for h in SO_HEADERS]]
+
+    s_salesman_hdr   = []
+    s_reg_hdr        = []
+    s_customer_hdr   = []
+    s_dashed         = []
+    s_customer_total = []
+    s_salesman_total = []
+    s_grand_total    = []
+    s_overdue_red    = []
 
     current_salesman     = None
     current_registration = None
@@ -1794,7 +1786,7 @@ def generate_sale_order_p1_pdf(
         ccode = row.get("customer_code") or ""
         cname = row.get("customer_name") or ""
 
-        # ── Salesman header row ──
+        # Salesman header
         if sname and sname != current_salesman and rt in (
             "customer_header", "order", "order_continuation",
             "customer_total", "salesman_total"
@@ -1804,9 +1796,11 @@ def generate_sale_order_p1_pdf(
             current_customer     = None
             idx = len(table_data)
             s_salesman_hdr.append(idx)
-            table_data.append([P(sname, wrap_bold)] + [""] * (len(SO_HEADERS) - 1))
+            table_data.append(
+                [P_ul(sname, salesman_style)] + [""] * (len(SO_HEADERS) - 1)
+            )
 
-        # ── Registration type row ──
+        # Registration header
         if reg and reg != current_registration and rt in (
             "customer_header", "order", "order_continuation", "customer_total"
         ):
@@ -1814,31 +1808,35 @@ def generate_sale_order_p1_pdf(
             current_customer     = None
             idx = len(table_data)
             s_reg_hdr.append(idx)
-            table_data.append([P(reg, wrap_bold)] + [""] * (len(SO_HEADERS) - 1))
+            table_data.append(
+                [P_ul(reg, reg_style)] + [""] * (len(SO_HEADERS) - 1)
+            )
 
-        # ── Customer header ──
+        # Customer header
         if rt == "customer_header":
             if cname != current_customer:
                 current_customer = cname
                 label = f"{ccode} - {cname}" if ccode else cname
                 idx = len(table_data)
                 s_customer_hdr.append(idx)
-                table_data.append([P(label, wrap_bold)] + [""] * (len(SO_HEADERS) - 1))
+                table_data.append(
+                    [P_ul(label, customer_style)] + [""] * (len(SO_HEADERS) - 1)
+                )
             continue
 
-        # ── Order row ──
         if rt == "order":
             if cname and cname != current_customer:
                 current_customer = cname
                 label = f"{ccode} - {cname}" if ccode else cname
                 idx = len(table_data)
                 s_customer_hdr.append(idx)
-                table_data.append([P(label, wrap_bold)] + [""] * (len(SO_HEADERS) - 1))
+                table_data.append(
+                    [P_ul(label, customer_style)] + [""] * (len(SO_HEADERS) - 1)
+                )
 
             cus_po = row.get("cus_po_no") or row.get("order_channel") or ""
             overdue = row.get("overdue_days")
             idx = len(table_data)
-            s_order.append(idx)
             s_dashed.append(idx)
             if overdue is not None:
                 try:
@@ -1847,13 +1845,13 @@ def generate_sale_order_p1_pdf(
                 except Exception:
                     pass
             table_data.append([
-                str(row.get("oc_no") or ""),
+                str(row.get("oc_no") or ""),          # black — no color cmd
                 _fmt_date(row.get("oc_date")),
-                str(cus_po),
-                P(str(row.get("code") or ""), wrap_style),
-                P(str(row.get("product_name") or ""), wrap_style),
+                P(str(cus_po)),                        # wrapped Paragraph
+                P(str(row.get("code") or "")),
+                P(str(row.get("product_name") or "")),
                 _fmt_date(row.get("dlv_date")),
-                P(str(row.get("remarks") or ""), wrap_style),
+                P(str(row.get("remarks") or "")),
                 _so_fmt_dec(row.get("rate")),
                 _so_fmt_num(row.get("pcs_qty")),
                 _so_fmt_num(row.get("disp_pcs")),
@@ -1865,11 +1863,9 @@ def generate_sale_order_p1_pdf(
                 str(row.get("status") or ""),
             ])
 
-        # ── Continuation row (same O.C #, extra products) ──
         elif rt == "order_continuation":
             overdue = row.get("overdue_days")
             idx = len(table_data)
-            s_continuation.append(idx)
             s_dashed.append(idx)
             if overdue is not None:
                 try:
@@ -1878,13 +1874,11 @@ def generate_sale_order_p1_pdf(
                 except Exception:
                     pass
             table_data.append([
-                "",  # no O.C #
-                "",
-                "",
-                P(str(row.get("code") or ""), wrap_style),
-                P(str(row.get("product_name") or ""), wrap_style),
+                "", "", "",
+                P(str(row.get("code") or "")),
+                P(str(row.get("product_name") or "")),
                 _fmt_date(row.get("dlv_date")),
-                P(str(row.get("remarks") or ""), wrap_style),
+                P(str(row.get("remarks") or "")),
                 _so_fmt_dec(row.get("rate")),
                 _so_fmt_num(row.get("pcs_qty")),
                 _so_fmt_num(row.get("disp_pcs")),
@@ -1896,13 +1890,11 @@ def generate_sale_order_p1_pdf(
                 str(row.get("status") or ""),
             ])
 
-        # ── Customer total ──
         elif rt == "customer_total":
             idx = len(table_data)
             s_customer_total.append(idx)
             table_data.append([
-                "", "", "", "", "", "", "Total",
-                "",
+                "", "", "", "", "", "", "Total", "",
                 _so_fmt_num(row.get("pcs_qty")),
                 _so_fmt_num(row.get("disp_pcs")),
                 _so_fmt_num(row.get("bal_pcs")),
@@ -1913,13 +1905,11 @@ def generate_sale_order_p1_pdf(
             ])
             current_customer = None
 
-        # ── Salesman total ──
         elif rt == "salesman_total":
             idx = len(table_data)
             s_salesman_total.append(idx)
             table_data.append([
-                "", "", "", "", "", "", "Salesman Total",
-                "",
+                "", "", "", "", "", "", "Salesman Total", "",
                 _so_fmt_num(row.get("pcs_qty")),
                 _so_fmt_num(row.get("disp_pcs")),
                 _so_fmt_num(row.get("bal_pcs")),
@@ -1930,13 +1920,11 @@ def generate_sale_order_p1_pdf(
             ])
             current_salesman = None
 
-        # ── Grand total ──
         elif rt == "grand_total":
             idx = len(table_data)
             s_grand_total.append(idx)
             table_data.append([
-                "", "", "", "", "", "", "Grand Total",
-                "",
+                "", "", "", "", "", "", "Grand Total", "",
                 _so_fmt_num(row.get("pcs_qty")),
                 _so_fmt_num(row.get("disp_pcs")),
                 _so_fmt_num(row.get("bal_pcs")),
@@ -1949,124 +1937,115 @@ def generate_sale_order_p1_pdf(
     if len(table_data) <= 1:
         raise ValueError("No sale order data to render.")
 
-    # ── TableStyle commands ──
+    # ── Table style commands ──────────────────────────────────────────────────
     cmds = [
-        # Base
         ("FONTNAME",      (0, 0), (-1, -1), "Helvetica"),
         ("FONTSIZE",      (0, 0), (-1, -1), 6.5),
         ("VALIGN",        (0, 0), (-1, -1), "TOP"),
         ("TOPPADDING",    (0, 0), (-1, -1), 2),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
-        ("LEFTPADDING",   (0, 0), (-1, -1), 2),
-        ("RIGHTPADDING",  (0, 0), (-1, -1), 2),
+        ("LEFTPADDING",   (0, 0), (-1, -1), 3),
+        ("RIGHTPADDING",  (0, 0), (-1, -1), 3),
 
-        # Column header row (row 0)
+        # Column header row
         ("FONTNAME",      (0, 0), (-1, 0), "Helvetica-Bold"),
         ("FONTSIZE",      (0, 0), (-1, 0), 7),
         ("VALIGN",        (0, 0), (-1, 0), "MIDDLE"),
         ("ALIGN",         (0, 0), (-1, 0), "CENTER"),
-        ("BACKGROUND",    (0, 0), (-1, 0), WHITE),
-        ("BOX",           (0, 0), (-1, 0), 0.6, BLACK),
-        ("TOPPADDING",    (0, 0), (-1, 0), 3),
-        ("BOTTOMPADDING", (0, 0), (-1, 0), 3),
+        ("BOX",           (0, 0), (-1, 0), 1.2, BLACK),
+        ("TOPPADDING",    (0, 0), (-1, 0), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, 0), 5),
 
-        # Numeric columns right-aligned
+        # Numeric cols right-align
         *[("ALIGN", (c, 1), (c, -1), "RIGHT") for c in SO_NUM_COLS],
-        # Text columns left-aligned
-        *[("ALIGN", (c, 1), (c, -1), "LEFT") for c in range(0, 7)],
-        ("ALIGN", (15, 1), (15, -1), "LEFT"),  # Status
+        *[("ALIGN", (c, 1), (c, -1), "LEFT")  for c in range(0, 7)],
+        ("ALIGN", (15, 1), (15, -1), "LEFT"),
+
+        # OC# stays black (default — no TEXTCOLOR cmd)
     ]
 
-    # Dashed separator under each order/continuation row
+    # Dashed separators between data rows
     for r in s_dashed:
-        cmds.append(("LINEBELOW", (0, r), (-1, r), 0.3, colors.HexColor("#aaaaaa"), None, (2, 2)))
+        cmds.append(("LINEBELOW", (0, r), (-1, r), 0.4, colors.HexColor("#bbbbbb")))
 
-    # Salesman header rows — bold green, spanned, underlined via Paragraph
+    # Salesman header rows — span, big top padding, suppress lines
     for r in s_salesman_hdr:
         cmds += [
             ("SPAN",          (0, r), (-1, r)),
-            ("FONTNAME",      (0, r), (-1, r), "Helvetica-Bold"),
-            ("FONTSIZE",      (0, r), (-1, r), 8),
-            ("TEXTCOLOR",     (0, r), (-1, r), SO_GREEN),
-            ("TOPPADDING",    (0, r), (-1, r), 5),
-            ("BOTTOMPADDING", (0, r), (-1, r), 2),
+            ("TOPPADDING",    (0, r), (-1, r), 8),
+            ("BOTTOMPADDING", (0, r), (-1, r), 3),
+            ("LINEABOVE",     (0, r), (-1, r), 0, WHITE),
             ("LINEBELOW",     (0, r), (-1, r), 0, WHITE),
         ]
 
-    # Registration header rows — green smaller text
+    # Registration header rows — span, suppress lines
     for r in s_reg_hdr:
         cmds += [
             ("SPAN",          (0, r), (-1, r)),
-            ("FONTNAME",      (0, r), (-1, r), "Helvetica-Bold"),
-            ("FONTSIZE",      (0, r), (-1, r), 7.5),
-            ("TEXTCOLOR",     (0, r), (-1, r), SO_GREEN),
-            ("TOPPADDING",    (0, r), (-1, r), 2),
+            ("TOPPADDING",    (0, r), (-1, r), 3),
             ("BOTTOMPADDING", (0, r), (-1, r), 2),
             ("LINEBELOW",     (0, r), (-1, r), 0, WHITE),
         ]
 
-    # Customer header rows — bold blue, spanned
+    # Customer header rows — span, suppress lines
     for r in s_customer_hdr:
         cmds += [
             ("SPAN",          (0, r), (-1, r)),
-            ("FONTNAME",      (0, r), (-1, r), "Helvetica-Bold"),
-            ("FONTSIZE",      (0, r), (-1, r), 7.5),
-            ("TEXTCOLOR",     (0, r), (-1, r), colors.HexColor("#1a3c8f")),
-            ("TOPPADDING",    (0, r), (-1, r), 3),
+            ("TOPPADDING",    (0, r), (-1, r), 4),
             ("BOTTOMPADDING", (0, r), (-1, r), 2),
             ("LINEBELOW",     (0, r), (-1, r), 0, WHITE),
         ]
 
-    # Overdue days in red
+    # Overdue red
     for r in s_overdue_red:
         cmds.append(("TEXTCOLOR", (14, r), (14, r), DARK_RED))
 
-    # Customer total — boxed, bold, black
+    # Customer Total box
     for r in s_customer_total:
         cmds += [
-            ("FONTNAME",      (0, r), (-1, r), "Helvetica-Bold"),
-            ("FONTSIZE",      (0, r), (-1, r), 7),
-            ("TEXTCOLOR",     (6, r), (6, r),  BLACK),
-            ("ALIGN",         (6, r), (6, r),  "RIGHT"),
-            ("BOX",           (6, r), (-1, r), 0.5, colors.HexColor("#999999")),
-            ("LINEBELOW",     (0, r), (-1, r), 0, WHITE),
-            ("TOPPADDING",    (0, r), (-1, r), 3),
-            ("BOTTOMPADDING", (0, r), (-1, r), 3),
+            ("FONTNAME",      (6, r), (-1, r), "Helvetica-Bold"),
+            ("FONTSIZE",      (6, r), (6,  r), 7),       # label only
+            ("FONTSIZE",      (7, r), (-1, r), 6.5),
+            ("TEXTCOLOR",     (6, r), (6,  r), BLACK),
+            ("ALIGN",         (6, r), (6,  r), "LEFT"),
+            ("BOX",           (6, r), (-1, r), 1.0, SO_BOX_DARK),
+            ("TOPPADDING",    (6, r), (-1, r), 4),
+            ("BOTTOMPADDING", (6, r), (-1, r), 4),
+            ("LINEBELOW",     (0, r), (5,  r), 0, WHITE),
         ]
 
-    # Salesman total — boxed, bold, green
+    # Salesman Total box — maroon label
     for r in s_salesman_total:
         cmds += [
-            ("FONTNAME",      (0, r), (-1, r), "Helvetica-Bold"),
-            ("FONTSIZE",      (0, r), (-1, r), 7),
-            ("TEXTCOLOR",     (6, r), (6, r),  SO_GREEN),
-            ("ALIGN",         (6, r), (6, r),  "RIGHT"),
-            ("BOX",           (6, r), (-1, r), 0.5, colors.HexColor("#999999")),
-            ("LINEBELOW",     (0, r), (-1, r), 0, WHITE),
-            ("TOPPADDING",    (0, r), (-1, r), 3),
-            ("BOTTOMPADDING", (0, r), (-1, r), 3),
+            ("FONTNAME",      (6, r), (-1, r), "Helvetica-Bold"),
+            ("FONTSIZE",      (6, r), (6,  r), 7),       # label only
+            ("FONTSIZE",      (7, r), (-1, r), 6.5),
+            ("TEXTCOLOR",     (6, r), (6,  r), SO_MAROON),
+            ("ALIGN",         (6, r), (6,  r), "LEFT"),
+            ("BOX",           (6, r), (-1, r), 1.0, SO_BOX_DARK),
+            ("TOPPADDING",    (6, r), (-1, r), 4),
+            ("BOTTOMPADDING", (6, r), (-1, r), 4),
+            ("LINEBELOW",     (0, r), (5,  r), 0, WHITE),
         ]
 
-    # Grand total — bold, boxed black
+    # Grand Total box — green label, thicker border
     for r in s_grand_total:
         cmds += [
-            ("FONTNAME",      (0, r), (-1, r), "Helvetica-Bold"),
-            ("FONTSIZE",      (0, r), (-1, r), 8),
-            ("TEXTCOLOR",     (6, r), (6, r),  SO_GREEN),
-            ("ALIGN",         (6, r), (6, r),  "RIGHT"),
-            ("BOX",           (6, r), (-1, r), 0.8, BLACK),
-            ("LINEBELOW",     (0, r), (-1, r), 0, WHITE),
-            ("TOPPADDING",    (0, r), (-1, r), 4),
-            ("BOTTOMPADDING", (0, r), (-1, r), 4),
+            ("FONTNAME",      (6, r), (-1, r), "Helvetica-Bold"),
+            ("FONTSIZE",      (6, r), (6,  r), 7),       # label only
+            ("FONTSIZE",      (7, r), (-1, r), 6.5), 
+            ("TEXTCOLOR",     (6, r), (6,  r), SO_GREEN),
+            ("ALIGN",         (6, r), (6,  r), "LEFT"),
+            ("BOX",           (6, r), (-1, r), 1.4, BLACK),
+            ("TOPPADDING",    (6, r), (-1, r), 4),
+            ("BOTTOMPADDING", (6, r), (-1, r), 4),
+            ("LINEBELOW",     (0, r), (5,  r), 0, WHITE),
         ]
 
     t = Table(table_data, colWidths=SO_COL_WIDTHS, repeatRows=1)
     t.setStyle(TableStyle(cmds))
 
-    elements = [t]
-
-    # ── Build + return ──
-    _dr = date_range or datetime.now().strftime("As of %d/%m/%Y")
+    _dr = date_range or datetime.now().strftime("From Date: %d/%m/%Y  To Date: %d/%m/%Y")
 
     def _first_page(canvas, doc):
         _so_draw_header(canvas, doc, _dr)
@@ -2076,7 +2055,7 @@ def generate_sale_order_p1_pdf(
         _so_draw_header(canvas, doc, _dr)
         _so_draw_footer(canvas, doc)
 
-    doc.build(elements, onFirstPage=_first_page, onLaterPages=_later_pages)
+    doc.build([t], onFirstPage=_first_page, onLaterPages=_later_pages)
     return filepath, filename, _make_url(filename)
 
 # ── Utilities ──

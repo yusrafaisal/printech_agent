@@ -8,7 +8,7 @@ from langchain.tools import tool
 from langgraph.prebuilt import create_react_agent
 
 from config import AZURE_ENDPOINT, AZURE_API_KEY, AZURE_API_VERSION, AZURE_DEPLOYMENT
-from tools.sql import execute_sql, fuzzy_name_search_sale_orders_p1, SALE_ORDERS_P1_SCHEMA
+from tools.sql import execute_sql, fuzzy_name_search_sale_orders_p1, SALE_ORDERS_P1_SCHEMA, get_salesman_email
 from tools.pdf import generate_sale_order_p1_pdf
 from tools.email import save_draft, format_draft_display
 
@@ -99,6 +99,12 @@ EMAIL RULES:
 - NEVER call draft_email unless user explicitly asks to email something.
 - NEVER send automatically — only draft. User confirms via Send button.
 - Set attach_pdf=True only if generate_pdf or generate_full_report was already called.
+
+SALESMAN EMAIL RULES:
+- If user wants to email a salesman by name, ALWAYS call lookup_salesman_email first to get their email.
+- Never guess or hardcode emails.
+- If multiple matches returned, confirm with user which one before drafting.
+- After getting email, call draft_email with that address.
 
 FORMAT RULES:
 - Numbers with commas. Dates as DD-Mon-YYYY.
@@ -308,8 +314,22 @@ def build_tools(session_key: str):
             filename=filename,
         )
         return format_draft_display(session_key)
+    @tool
+    def lookup_salesman_email(name: str) -> str:
+        """
+        Look up a salesman's email address by name from the salesman_emails table.
+        Use this when user wants to email a salesman by name.
+        Returns matching salesman names and emails.
+        """
+        results = get_salesman_email(name)
+        if not results:
+            return f"No email found for salesman '{name}'. Ask user to provide the email manually."
+        lines = ["Found the following matches:"]
+        for r in results:
+            lines.append(f"- {r['salesman_name']}: {r['email']}")
+        return "\n".join(lines)
 
-    return [query_sale_orders, fuzzy_search, generate_pdf, generate_full_report, draft_email]
+    return [query_sale_orders, fuzzy_search, generate_pdf, generate_full_report, draft_email, lookup_salesman_email]
 
 
 def build_agent(session_key: str):
