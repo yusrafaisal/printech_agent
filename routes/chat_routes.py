@@ -184,7 +184,7 @@ async def chat_stream(req: ChatRequest, current_user: dict = Depends(get_current
 
         tool_hint = ""
         if req.selected_tool == "pdf":
-            tool_hint = " [User wants a PDF of the results]"
+            tool_hint = " [INSTRUCTION: User clicked the Generate PDF button. Call generate_pdf tool IMMEDIATELY without asking for confirmation. Do not ask yes/no. Just generate it now.]"
         elif req.selected_tool == "email":
             tool_hint = " [User wants to email the results]"
         elif req.selected_tool == "find":
