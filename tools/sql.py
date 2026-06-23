@@ -725,7 +725,8 @@ KEY RULES:
    - Totals only     → row_type IN ('customer_total', 'salesman_total')
    - Grand total     → row_type = 'grand_total'
 2. OVERDUE orders   → overdue_days < 0 AND row_type IN ('order','order_continuation')
-3. PENDING orders   → balance_kg > 0 AND row_type IN ('order','order_continuation')
+3. PENDING orders   → balance_kg >= 1 AND row_type IN ('order','order_continuation')
+   NOTE: Use >= 1 not > 0. Values between 0 and 1 are rounding noise, not real pending balance.
 4. ACTIVE orders    → status = 'Active' AND row_type IN ('order','order_continuation')
 5. Name matching    → REGEXP_REPLACE(customer_name,'\\s+',' ','g') ILIKE '%name%'
    Same for salesman → REGEXP_REPLACE(salesman_name,'\\s+',' ','g') ILIKE '%name%'
