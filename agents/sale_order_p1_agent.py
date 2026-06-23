@@ -71,6 +71,7 @@ F) CUSTOM / FILTERED QUERY
    User wants specific filtered data — by status, overdue, date range, product, channel, etc.
    Examples:
      "show all overdue orders"          → overdue_days < 0 AND row_type IN ('order','order_continuation')
+     "show pending orders"              → balance_kg > 0 AND row_type IN ('order','order_continuation')
      "active orders for candyland"      → customer ILIKE + status = 'Active'
      "orders placed via email"          → order_channel = 'email'
      "orders due this month"            → dlv_date between ...
@@ -85,6 +86,7 @@ QUERY RULES:
 - Name matching: REGEXP_REPLACE(customer_name,'\\s+',' ','g') ILIKE '%name%'
 - Same for salesman_name.
 - ALWAYS include row_type filter in every query.
+- "Pending orders" means balance_kg > 0, NOT status = 'Active'. Never filter by status for pending queries.
 
 LARGE RESULT HANDLING:
 - If query returns "too large to display", the data is already stored in memory.
