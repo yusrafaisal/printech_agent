@@ -87,6 +87,7 @@ QUERY RULES:
 - Same for salesman_name.
 - ALWAYS include row_type filter in every query.
 - "Pending orders" means balance_kg > 0, NOT status = 'Active'. Never filter by status for pending queries.
+- CRITICAL: When user says "pending", the SQL MUST include balance_kg > 0. Example: SELECT * FROM sale_orders_p1 WHERE balance_kg > 0 AND row_type IN ('order','order_continuation')
 
 LARGE RESULT HANDLING:
 - If query returns "too large to display", the data is already stored in memory.
