@@ -3,7 +3,7 @@
 ## Purpose
 This project is a full-stack internal assistant for PrintTech Packages (Pvt.) Ltd. It provides:
 - A FastAPI backend that authenticates users, stores chat history, and streams agent responses over SSE.
-- LangGraph/LangChain ReAct agents for Accounts Receivable, Accounts Payable, Sales Tax invoice PDF search, Stock P1 (Item Trial Balance - Plant 1), and Stock P3 (Item Trial Balance - Plant 3 / PT-3).
+- LangGraph/LangChain ReAct agents for Accounts Receivable, Accounts Payable, Sales Tax invoice PDF search, Stock P1 (Item Trial Balance - Plant 1), Stock P3 (Item Trial Balance - Plant 3 / PT-3), and Sale Orders P1 (Sale Order Listing - Plant 1).
 - A Next.js frontend that exposes the chat UI, admin user creation, login, and draft email actions.
 - Utilities to load ERP Excel aging reports into PostgreSQL and watch for ERP file changes.
 
@@ -21,6 +21,7 @@ This document is meant to be handed to an AI so it can quickly understand curren
 - load_payables_to_postgres.py: Parse ERP payables Excel into PostgreSQL.
 - load_stock_p1_to_postgres.py: Parse ERP Item Trial Balance Excel (Plant 1) into PostgreSQL.
 - load_stock_p3_to_postgres.py: Parse ERP Item Trial Balance Excel (Plant 3 / PT-3) into PostgreSQL.
+- load_sale_orders_p1_to_postgres.py: Parse ERP Sale Order Log Excel (fin_saleorderlog.xls) into PostgreSQL.
 - watcher.py: Watches network drive and auto-loads receivables/payables/stock on change.
 - printtech-ui/: Next.js frontend.
 - generated_pdfs/: PDF output directory (served over /documents).
@@ -50,6 +51,8 @@ PostgreSQL is used for:
 - users table (auth.py).
 - conversations and messages tables (database.py).
 - aging_receivables and aging_payables tables populated by loader scripts.
+- sale_orders_p1 table populated by load_sale_orders_p1_to_postgres.py.
+- salesman_emails table: manually maintained lookup of salesman_name → email, used by receivable and sale_order_p1 agents to resolve salesman emails by name.
 
 Tables created:
 - users
@@ -72,7 +75,7 @@ Tables created:
   - Returns an admin token valid for ~8 hours.
 - User signup (admin only):
   - POST /auth/signup with Bearer admin token.
-  - Requires agent list (receivable, payable, sales_tax, stock_p1, stock_p3).
+  - Requires agent list (receivable, payable, sales_tax, stock_p1, stock_p3, sale_order_p1).
   - VALID_AGENTS in auth.py controls which agent names are accepted.
 - User login:
   - POST /auth/login with employee_id and password.
@@ -108,8 +111,9 @@ Tables created:
 All five agents are implemented and wired in chat_routes.py.
 
 - Receivable agent: agents/receivable_agent.py
-  - Tools: query_receivables, fuzzy_search, generate_pdf, generate_full_report, draft_email.
+  - Tools: query_receivables, fuzzy_search, generate_pdf, generate_full_report, draft_email, lookup_salesman_email.
   - Behavior: always query DB first, strict invoice columns, suggest PDF for large results, never send email automatically.
+  - lookup_salesman_email: resolves a salesman's email from the salesman_emails table using pg_trgm similarity on name. Called before draft_email when user wants to email a salesman by name.
 
 - Payable agent: agents/payable_agent.py
   - Tools: query_payables, fuzzy_search, generate_pdf, generate_full_report, draft_email.
@@ -127,6 +131,15 @@ All five agents are implemented and wired in chat_routes.py.
   - Tools: query_stock_p3, fuzzy_search_stock_p3, generate_pdf, generate_structured_report, draft_email.
   - Behavior: same as Stock P1 except no area-based grouping (area column is partially populated and unreliable). Complete report returns flat rows in DB order. Grouping only by item_group or sub_category. Table: stock_p3. Timestamp: last_updated_stock_p3.txt.
 
+- Sale Order P1 agent: agents/sale_order_p1_agent.py
+  - Tools: query_sale_orders, fuzzy_search, generate_pdf, generate_full_report, draft_email, lookup_salesman_email.
+  - Behavior: always query DB first, classifies intent into 6 types (specific customer, salesman detail, salesman summary, full detailed report, full summary, custom filter), full/complete reports go straight to PDF via generate_full_report, never sends email automatically.
+  - Pending orders defined as balance_kg >= 1 (not > 0 — values between 0 and 1 are rounding noise).
+  - order_channel field derived from Cus.PO No. column: verbal/email/whatsapp stored as channel, actual PO numbers stored separately.
+  - Row types: order, order_continuation, customer_header, customer_total, salesman_total, grand_total.
+  - registration_type (Registered / Un-Registered) tracked per row.
+  - overdue_days: negative = overdue by N days, positive = N days remaining before delivery.
+
 ### Tools
 - tools/sql.py
   - execute_sql: generic SQL execution.
@@ -141,13 +154,18 @@ All five agents are implemented and wired in chat_routes.py.
     get_stock_p3_detailed_by_item_group, get_stock_p3_detailed_by_sub_category,
     get_stock_p3_summary_by_item_group, get_stock_p3_summary_by_sub_category,
     get_stock_p3_grand_total.
-  - Schema hints for the LLM in RECEIVABLES_SCHEMA, PAYABLES_SCHEMA, STOCK_P1_SCHEMA, STOCK_P3_SCHEMA.
+  - Schema hints for the LLM in RECEIVABLES_SCHEMA, PAYABLES_SCHEMA, STOCK_P1_SCHEMA, STOCK_P3_SCHEMA, SALE_ORDERS_P1_SCHEMA.
+  - Sale Orders P1 helpers: fuzzy_name_search_sale_orders_p1, get_sale_orders_p1_complete_detail,
+    get_sale_orders_p1_summary, get_sale_orders_p1_by_salesman_detail, get_sale_orders_p1_by_salesman_summary,
+    get_sale_orders_p1_by_customer, get_sale_orders_p1_grand_total.
+  - get_salesman_email(name): fuzzy lookup (pg_trgm similarity > 0.3) on salesman_emails table, returns top 3 matches of salesman_name + email. Used by receivable and sale_order_p1 agents via lookup_salesman_email tool.
 
 - tools/pdf.py
   - generate_receivables_pdf: ERP-style invoice PDF for aging rows.
   - generate_payables_pdf: ERP-style payables PDF for aging rows.
   - generate_generic_pdf: generic table PDF for any query.
   - generate_stock_p1_pdf: ERP-style Item Trial Balance PDF for Stock P1 and Stock P3 (reused via prefix="stock_p3" and report_title parameters).
+  - generate_sale_order_p1_pdf: ERP-style Sale Order Listing PDF matching fin_saleorderlog.pdf format. Salesman name in maroon+underline, Registered/Un-Registered in green+underline, customer name in dark blue+underline, overdue days in red, customer/salesman/grand total boxes with dark borders. Filename prefix: sale_order_p1_.
   - All PDFs saved to generated_pdfs/ and served by /documents/{filename}.
   - BASE_URL used to build download links.
 
@@ -170,6 +188,7 @@ All five agents are implemented and wired in chat_routes.py.
     - load_payables_to_postgres.py
     - load_stock_p1_to_postgres.py (fin_itemtrialbalance_52.xls)
     - load_stock_p3_to_postgres.py (fin_itemtrialbalance_pt3.xls)
+    - load_sale_orders_p1_to_postgres.py (fin_saleorderlog.xls)
   - Backs up changed files to C:\printech-reports\processed.
   - Polling fallback every 5 minutes + daily PDF cleanup.
   - Note: watcher.py currently contains hard-coded network credentials.
@@ -237,6 +256,18 @@ The frontend chooses API base as:
   - Loads into stock_p3 table.
   - Updates last_updated_stock_p3.txt.
 
+### Sale Orders P1
+- load_sale_orders_p1_to_postgres.py
+  - Reads ERP Excel export (fin_saleorderlog.xls), detects header row by looking for "o.c", "product", "status".
+  - Parses row types: order, order_continuation, customer_header, customer_total, salesman_total, grand_total.
+  - Salesman headers detected as all-caps single-cell rows. Registration type (Registered/Un-Registered) tracked per block.
+  - Customer headers matched via pattern e.g. "AC030324 - BECKITT BENCKISER PAKISTAN LIMITED".
+  - order_channel derived from Cus.PO No.: verbal/email/whatsapp → channel field, actual PO number kept separately.
+  - Quantities: pcs_qty/disp_pcs/bal_pcs in pieces; order_qty_kg/dispatch_kg/balance_kg in kg.
+  - overdue_days stored as-is (negative = overdue).
+  - Loads into sale_orders_p1 table.
+  - Updates last_updated_sale_orders_p1.txt.
+
 ## External Services and Dependencies
 - Azure OpenAI for LLM.
 - Azure Whisper for speech-to-text (via /transcribe).
@@ -248,14 +279,14 @@ The frontend chooses API base as:
 
 ## Runtime Notes and Gaps
 Important for an AI to understand actual behavior vs planned behavior:
-- /last-updated is defined twice in chat_routes.py. The later definition overrides the earlier and returns only:
-  {"last_updated": "..."}. The UI expects {"receivable": "...", "payable": "..."}.
 - watcher.py uses hard-coded network credentials and does not use ERP_USER/ERP_PASSWORD from config.py.
 - sales_tax invoice lookup depends on ERP network drive access and pdfplumber; failures show as
   "ERP network drive not accessible" errors.
 - /chat/{session_id}/draft/send ignores the request body and sends whatever draft is currently stored in memory.
 - stock_p3 area column is partially populated; agent system prompt explicitly warns against grouping by area and redirects to item_group or sub_category.
 - generate_stock_p1_pdf is reused for Stock P3 PDFs via prefix="stock_p3" parameter; report_title parameter is accepted but not rendered in the PDF header.
+- normalizePdfLinks in page.tsx must include all PDF filename prefixes: inv_, receivables_, payables_, generic_, stock_p1_, stock_p3_, sale_order_p1_. Missing prefixes cause broken download links in chat.
+- Generate PDF button in UI passes selected_tool="pdf" which appends a direct instruction to bypass agent confirmation and call generate_pdf immediately.
 
 ## Typical Local Run (Windows)
 Backend (from repo root):

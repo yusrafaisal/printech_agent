@@ -827,3 +827,150 @@ def get_sale_orders_p1_grand_total() -> dict:
         "SELECT * FROM sale_orders_p1 WHERE row_type = 'grand_total' LIMIT 1"
     )
     return rows[0] if rows else {}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# ── SALE ORDERS P3 ───────────────────────
+# ─────────────────────────────────────────────────────────────────────────────
+
+SALE_ORDERS_P3_SCHEMA = """
+TABLE: sale_orders_p3
+ROW TYPES (row_type column):
+  - 'order'              → main order line with O.C # (oc_no)
+  - 'order_continuation' → additional product lines under same O.C # (no oc_no)
+  - 'customer_header'    → placeholder row marking start of a customer block
+  - 'customer_total'     → customer-level totals
+  - 'salesman_total'     → salesman-level totals
+  - 'grand_total'        → overall grand total
+
+COLUMNS:
+  id, row_type,
+  salesman_name,
+  registration_type  ('Registered' or 'Un-Registered'),
+  customer_code, customer_name,
+  oc_no           (Order Confirmation number, 7-9 digits),
+  oc_date         (timestamp — date order was placed),
+  cus_po_no       (customer's PO number, NULL if order came via verbal/email/whatsapp),
+  order_channel   ('verbal','email','whatsapp','fax','po' — how the order was received),
+  code            (internal product/material code),
+  product_name,
+  dlv_date        (timestamp — committed delivery date),
+  remarks         (free text: dispatch ref, "Cancelled", "HOLD", "NEW DEVELOPMENT", etc.),
+  rate            (price per kg, PKR),
+  order_qty_kg    (total quantity ordered in KG),
+  dispatch_kg     (KG dispatched so far),
+  balance_kg      (KG still pending = order_qty_kg - dispatch_kg),
+  overdue_days    (days relative to dlv_date: NEGATIVE = overdue by N days, POSITIVE = N days ahead),
+  status          ('Active', 'Settled', 'Blocked', 'Cancelled'),
+  file_num        (ERP file/job number),
+  area            (product/area category e.g. 'CORRUGATION BOXES' — reliable for PT-3),
+  line_label
+
+KEY RULES:
+1. ALWAYS filter row_type for data queries:
+   - Order detail    → row_type IN ('order', 'order_continuation')
+   - Totals only     → row_type IN ('customer_total', 'salesman_total')
+   - Grand total     → row_type = 'grand_total'
+2. OVERDUE orders   → overdue_days < 0 AND row_type IN ('order','order_continuation')
+3. PENDING orders   → balance_kg >= 1 AND row_type IN ('order','order_continuation')
+   NOTE: Use >= 1 not > 0. Values between 0 and 1 are rounding noise.
+4. ACTIVE orders    → status = 'Active' AND row_type IN ('order','order_continuation')
+5. Name matching    → REGEXP_REPLACE(customer_name,'\\s+',' ','g') ILIKE '%name%'
+   Same for salesman → REGEXP_REPLACE(salesman_name,'\\s+',' ','g') ILIKE '%name%'
+6. If query returns 0 rows, call fuzzy_search immediately.
+7. NEVER sum without row_type filter.
+8. FORMAT numbers with commas. Dates as DD-Mon-YYYY.
+9. order_qty_kg/dispatch_kg/balance_kg are in KG. No pcs columns in PT-3.
+10. area column is reliable for PT-3 — safe to filter or group by area.
+11. order_channel = 'verbal'/'email'/'whatsapp' means no formal PO was raised.
+"""
+
+
+def fuzzy_name_search_sale_orders_p3(name: str, limit: int = 5) -> list[dict]:
+    """Fuzzy customer name search for sale_orders_p3 using pg_trgm."""
+    sql = """
+        SELECT DISTINCT customer_name,
+               ROUND(similarity(lower(customer_name), lower(:name))::numeric, 2) AS score
+        FROM sale_orders_p3
+        WHERE similarity(lower(customer_name), lower(:name)) > 0.1
+        ORDER BY score DESC
+        LIMIT :limit
+    """
+    results = execute_sql(sql, {"name": name, "limit": limit})
+    if not results:
+        sql2 = """
+            SELECT DISTINCT salesman_name,
+                   ROUND(similarity(lower(salesman_name), lower(:name))::numeric, 2) AS score
+            FROM sale_orders_p3
+            WHERE similarity(lower(salesman_name), lower(:name)) > 0.15
+            ORDER BY score DESC
+            LIMIT :limit
+        """
+        results = execute_sql(sql2, {"name": name, "limit": limit})
+    return results
+
+
+def get_sale_orders_p3_complete_detail() -> list[dict]:
+    """All order rows ordered by id — full sale order listing."""
+    return execute_sql(
+        "SELECT * FROM sale_orders_p3 ORDER BY id ASC"
+    )
+
+
+def get_sale_orders_p3_summary() -> list[dict]:
+    """Customer totals + salesman totals + grand total — summary view."""
+    sql = """
+        SELECT id, row_type, salesman_name, registration_type,
+               customer_code, customer_name,
+               order_qty_kg, dispatch_kg, balance_kg,
+               area
+        FROM sale_orders_p3
+        WHERE row_type IN ('customer_total', 'salesman_total', 'grand_total', 'customer_header')
+        ORDER BY id ASC
+    """
+    return execute_sql(sql)
+
+
+def get_sale_orders_p3_by_salesman_detail(salesman_name: str) -> list[dict]:
+    """All order rows for one salesman including headers and totals."""
+    sql = """
+        SELECT * FROM sale_orders_p3
+        WHERE REGEXP_REPLACE(salesman_name,'\\s+',' ','g') ILIKE :name
+          AND row_type IN ('customer_header','order','order_continuation',
+                           'customer_total','salesman_total')
+        ORDER BY id ASC
+    """
+    return execute_sql(sql, {"name": f"%{salesman_name}%"})
+
+
+def get_sale_orders_p3_by_salesman_summary(salesman_name: str) -> list[dict]:
+    """Customer totals + salesman total for one salesman."""
+    sql = """
+        SELECT id, row_type, salesman_name, registration_type,
+               customer_code, customer_name,
+               order_qty_kg, dispatch_kg, balance_kg,
+               area
+        FROM sale_orders_p3
+        WHERE REGEXP_REPLACE(salesman_name,'\\s+',' ','g') ILIKE :name
+          AND row_type IN ('customer_header','customer_total','salesman_total')
+        ORDER BY id ASC
+    """
+    return execute_sql(sql, {"name": f"%{salesman_name}%"})
+
+
+def get_sale_orders_p3_by_customer(customer_name: str) -> list[dict]:
+    """All rows for a specific customer including continuations and totals."""
+    sql = """
+        SELECT * FROM sale_orders_p3
+        WHERE REGEXP_REPLACE(customer_name,'\\s+',' ','g') ILIKE :name
+          AND row_type IN ('customer_header','order','order_continuation','customer_total')
+        ORDER BY id ASC
+    """
+    return execute_sql(sql, {"name": f"%{customer_name}%"})
+
+
+def get_sale_orders_p3_grand_total() -> dict:
+    """Single grand total row."""
+    rows = execute_sql(
+        "SELECT * FROM sale_orders_p3 WHERE row_type = 'grand_total' LIMIT 1"
+    )
+    return rows[0] if rows else {}

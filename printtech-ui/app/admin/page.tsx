@@ -43,6 +43,7 @@ export default function AdminPage() {
     access_stock_p1: false,
     access_stock_p3: false,
     access_sale_order_p1: false,
+    access_sale_order_p3: false,
   });
   const [userError, setUserError] = useState("");
   const [userSuccess, setUserSuccess] = useState("");
@@ -85,7 +86,7 @@ export default function AdminPage() {
     if (!userForm.password) return setUserError("Password is required.");
     if (userForm.password !== userForm.confirm_password)
       return setUserError("Passwords do not match.");
-    if (!userForm.access_receivable && !userForm.access_payable && !userForm.access_sales_tax && !userForm.access_stock_p1 && !userForm.access_stock_p3 && !userForm.access_sale_order_p1)
+    if (!userForm.access_receivable && !userForm.access_payable && !userForm.access_sales_tax && !userForm.access_stock_p1 && !userForm.access_stock_p3 && !userForm.access_sale_order_p1 && !userForm.access_sale_order_p3)
       return setUserError("Please select at least one agent.");
 
     const agents: string[] = [];
@@ -95,7 +96,7 @@ export default function AdminPage() {
     if (userForm.access_stock_p1) agents.push("stock_p1");
     if (userForm.access_stock_p3) agents.push("stock_p3");
     if (userForm.access_sale_order_p1) agents.push("sale_order_p1");
-
+    if (userForm.access_sale_order_p3) agents.push("sale_order_p3");
     setUserLoading(true);
     try {
       const res = await fetch(`${API}/auth/signup`, {
@@ -142,6 +143,7 @@ export default function AdminPage() {
         access_stock_p1: false,
         access_stock_p3: false,
         access_sale_order_p1: false,
+        access_sale_order_p3: false,
       });
     } catch {
       setUserError("Could not connect to server.");
@@ -549,10 +551,30 @@ export default function AdminPage() {
                     <p className="text-xs text-white/40">Order listing, dispatch status, overdue tracking</p>
                   </div>
                 </label>
+                {/* Sale Orders P3 */}
+                <label className={`flex items-center gap-3 p-3 rounded-xl border cursor-pointer transition-all ${userForm.access_sale_order_p3
+                  ? "border-orange-500/50 bg-orange-500/10"
+                  : "border-white/10 bg-white/5 hover:border-white/20"
+                  }`}>
+                  <div className={`w-4 h-4 rounded border-2 flex items-center justify-center shrink-0 transition-all ${userForm.access_sale_order_p3 ? "border-orange-400 bg-orange-400" : "border-white/30"}`}>
+                    {userForm.access_sale_order_p3 && (
+                      <svg width="10" height="10" viewBox="0 0 12 12" fill="none">
+                        <path d="M2 6l3 3 5-5" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                    )}
+                  </div>
+                  <input type="checkbox" className="hidden" checked={userForm.access_sale_order_p3}
+                    onChange={(e) => { setUserForm((p) => ({ ...p, access_sale_order_p3: e.target.checked })); setUserError(""); setUserSuccess(""); }}
+                  />
+                  <div>
+                    <p className="text-sm text-white font-medium">Sale Orders — Plant 3</p>
+                    <p className="text-xs text-white/40">Order listing, dispatch status, overdue tracking (PT-3)</p>
+                  </div>
+                </label>
               </div>
 
               {/* Access scope preview */}
-              {(userForm.access_receivable || userForm.access_payable || userForm.access_sales_tax || userForm.access_stock_p1 || userForm.access_stock_p3) && (
+              {(userForm.access_receivable || userForm.access_payable || userForm.access_sales_tax || userForm.access_stock_p1 || userForm.access_stock_p3 || userForm.access_sale_order_p1 || userForm.access_sale_order_p3) && (
                 <p className="text-xs text-white/40 mt-2 px-1">
                   Access will be set to:{" "}
                   <span className="text-white font-medium">
@@ -563,6 +585,7 @@ export default function AdminPage() {
                       userForm.access_stock_p1 ? "Stock P1" : null,
                       userForm.access_stock_p3 ? "Stock P3" : null,
                       userForm.access_sale_order_p1 ? "Sale Orders P1" : null,
+                      userForm.access_sale_order_p3 ? "Sale Orders P3" : null,
                     ].filter(Boolean).join(" + ")}
                   </span>
                 </p>

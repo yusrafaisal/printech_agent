@@ -19,6 +19,7 @@ from tools.email import send_email, cancel_email, get_draft, capture_draft_from_
 from agents.stock_p1_agent import run_agent_stream as run_stock_p1_stream
 from agents.stock_p3_agent import run_agent_stream as run_stock_p3_stream
 from agents.sale_order_p1_agent import run_agent_stream as run_sale_order_p1_stream
+from agents.sale_order_p3_agent import run_agent_stream as run_sale_order_p3_stream
 
 router = APIRouter(tags=["chat"])
 
@@ -124,6 +125,8 @@ def _get_agent(agent_type: str):
         return run_stock_p3_stream
     elif agent_type == "sale_order_p1":
         return run_sale_order_p1_stream
+    elif agent_type == "sale_order_p3":
+        return run_sale_order_p3_stream
     return None
 
 
@@ -270,6 +273,7 @@ async def last_updated():
         "stock_p1":   _read_last_updated("last_updated_stock_p1.txt"),
         "stock_p3":   _read_last_updated("last_updated_stock_p3.txt"),
         "sale_order_p1": _read_last_updated("last_updated_sale_orders_p1.txt"),
+        "sale_order_p3": _read_last_updated("last_updated_sale_orders_p3.txt"),
     }
 
 

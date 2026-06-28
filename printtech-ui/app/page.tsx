@@ -50,7 +50,8 @@ type DataStatus = {
   payable: string | null;
   stock_p1: string | null;
   stock_p3: string | null;
-  sale_order_p1: string | null;  // ← add
+  sale_order_p1: string | null;
+  sale_order_p3: string | null;
 };
 
 
@@ -59,11 +60,11 @@ const normalizePdfLinks = (text: string, apiBase: string): string => {
   const base = apiBase.replace(/\/$/, "");
   return text
     .replace(
-      /\]\(sandbox:\/documents\/((?:inv_|receivables_|payables_|generic_|stock_p1_|stock_p3_|sale_order_p1_)[A-Za-z0-9_-]+\.pdf)\)/g,
+      /\]\(sandbox:\/documents\/((?:inv_|receivables_|payables_|generic_|stock_p1_|stock_p3_|sale_order_p1_|sale_order_p3_)[A-Za-z0-9_-]+\.pdf)\)/g,
       `](${base}/documents/$1)`
     )
     .replace(
-      /\]\(\/documents\/((?:inv_|receivables_|payables_|generic_|stock_p1_|stock_p3_|sale_order_p1_)[A-Za-z0-9_-]+\.pdf)\)/g,
+      /\]\(\/documents\/((?:inv_|receivables_|payables_|generic_|stock_p1_|stock_p3_|sale_order_p1_|sale_order_p3_)[A-Za-z0-9_-]+\.pdf)\)/g,
       `](${base}/documents/$1)`
     );
 };
@@ -129,6 +130,7 @@ export default function Home() {
     stock_p1: null,
     stock_p3: null,
     sale_order_p1: null,
+    sale_order_p3: null,
   });
   const [showDataTooltip, setShowDataTooltip] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(false);
@@ -208,6 +210,7 @@ export default function Home() {
           stock_p1: data.stock_p1 || null,
           stock_p3: data.stock_p3 || null,
           sale_order_p1: data.sale_order_p1 || null,
+          sale_order_p3: data.sale_order_p3 || null,
         });
       } catch { }
     }
@@ -420,6 +423,7 @@ export default function Home() {
       stock_p1: "Ask about stock items, areas, movement, closing balances...",
       stock_p3: "Ask about stock items, item groups, movement, closing balances...",
       sale_order_p1: "Ask about sale orders, customers, items, and status...",
+      sale_order_p3: "Ask about PT-3 sale orders, customers, items, and status...",
     };
     return {
       title: "Printech Assistant",
@@ -818,7 +822,7 @@ export default function Home() {
   if (!user) return null;
 
   const atConvLimit = conversations.length >= MAX_CONVERSATIONS;
-  const hasAnyData = dataStatus.receivable || dataStatus.payable || dataStatus.stock_p1 || dataStatus.stock_p3 || dataStatus.sale_order_p1;
+  const hasAnyData = dataStatus.receivable || dataStatus.payable || dataStatus.stock_p1 || dataStatus.stock_p3 || dataStatus.sale_order_p1 || dataStatus.sale_order_p3;
   const hasReceivableAgent = user?.agents?.includes("receivable");
   const hasPayableAgent = user?.agents?.includes("payable");
   const isLastAssistant = (msgs: Message[]) => msgs.length > 0 && msgs[msgs.length - 1].role === "assistant";
@@ -988,7 +992,9 @@ export default function Home() {
                               ? "Stock Report - P3"
                               : agent === "sale_order_p1"
                                 ? "Sale Orders - P1"
-                                : agent
+                                : agent === "sale_order_p3"
+                                  ? "Sale Orders - P3"
+                                  : agent
                     }
                   </option>
                 ))}
@@ -1068,6 +1074,15 @@ export default function Home() {
                           </div>
                         </div>
                       )}
+                      {user?.agents?.includes("sale_order_p3") && dataStatus.sale_order_p3 && (
+                        <div className="flex items-start gap-2">
+                          <span className="w-1.5 h-1.5 rounded-full bg-orange-400 shrink-0 mt-1" />
+                          <div>
+                            <p className="text-xs text-white/50 leading-none mb-0.5">Sale Orders P3</p>
+                            <p className="text-xs text-white font-medium">{formatTimestamp(dataStatus.sale_order_p3)}</p>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}
@@ -1140,6 +1155,15 @@ export default function Home() {
                           <div>
                             <p className="text-xs text-white/50 leading-none mb-0.5">Sale Orders P1</p>
                             <p className="text-xs text-white font-medium">{formatTimestamp(dataStatus.sale_order_p1)}</p>
+                          </div>
+                        </div>
+                      )}
+                      {user?.agents?.includes("sale_order_p3") && dataStatus.sale_order_p3 && (
+                        <div className="flex items-start gap-2">
+                          <span className="w-1.5 h-1.5 rounded-full bg-orange-400 shrink-0 mt-1" />
+                          <div>
+                            <p className="text-xs text-white/50 leading-none mb-0.5">Sale Orders P3</p>
+                            <p className="text-xs text-white font-medium">{formatTimestamp(dataStatus.sale_order_p3)}</p>
                           </div>
                         </div>
                       )}

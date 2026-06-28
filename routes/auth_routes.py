@@ -20,7 +20,7 @@ class SignupRequest(BaseModel):
     first_name: str
     last_name: str
     password: str
-    agents: List[str]  # e.g. ["receivable", "payable", "sales_tax"]
+    agents: List[str]  
 
 
 class LoginRequest(BaseModel):

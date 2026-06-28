@@ -33,6 +33,7 @@ TOOLS AVAILABLE:
 3. generate_pdf        — generate PDF from last query result
 4. generate_full_report — generate complete PDF reports without loading data into chat
 5. draft_email         — draft email for user confirmation (never sends automatically)
+6. lookup_salesman_email — find a salesman's email by name
 
 INTENT CLASSIFICATION:
 Classify the user's request before doing anything:

@@ -1604,7 +1604,7 @@ P(str(row.get("grn_no") or ""), wrap_style),
     return filepath, filename, _make_url(filename)
 
 # ─────────────────────────────────────────────────────────────────────────────
-# ── SALE ORDER P1 PDF ────────────────────
+# ── SALE ORDER P1 & P3 PDF ────────────────────
 # ─────────────────────────────────────────────────────────────────────────────
 SO_COL_WIDTHS = [
     15*mm,  # O.C #
@@ -1634,6 +1634,34 @@ SO_HEADERS = [
 ]
 
 SO_NUM_COLS = [7, 8, 9, 10, 11, 12, 13, 14]
+
+# P3 variants
+SO_COL_WIDTHS_P3 = [
+    15*mm,  # O.C #
+    16*mm,  # O.C Date
+    18*mm,  # Cus.PO No.
+    18*mm,  # Code
+    38*mm,  # Product Name
+    15*mm,  # Dlv. Date
+    20*mm,  # Remarks
+    15*mm,  # Rate
+    17*mm,  # Order Qty
+    15*mm,  # Dispatch
+    15*mm,  # Balance
+    16*mm,  # Over Due days
+    15*mm,  # Status
+    18*mm,  # File #
+    25*mm,  # Area
+]
+
+SO_HEADERS_P3 = [
+    "O.C #.", "O.C Date", "Cus.PO No.", "Code", "Product Name",
+    "Dlv. Date", "Remarks", "Rate",
+    "Order Qty", "Dispatch", "Balance",
+    "Over Due days", "Status", "File #", "Area",
+]
+
+SO_NUM_COLS_P3 = [7, 8, 9, 10]
 
 DARK_RED    = colors.HexColor("#cc0000")
 SO_GREEN    = colors.HexColor("#1a7a1a")
@@ -1674,7 +1702,7 @@ def _so_overdue_str(val):
         return ""
 
 
-def _so_draw_header(canvas, doc, date_range: str = ""):
+def _so_draw_header(canvas, doc, date_range: str = "", report_title: str = "SALE ORDER LISTING"):
     canvas.saveState()
     page_w, page_h = landscape(A4)
 
@@ -1684,7 +1712,7 @@ def _so_draw_header(canvas, doc, date_range: str = ""):
 
     canvas.setFont("Helvetica-Bold", 11)
     canvas.setFillColor(BLACK)
-    canvas.drawCentredString(page_w / 2, page_h - 20*mm, "SALE ORDER LISTING")
+    canvas.drawCentredString(page_w / 2, page_h - 20*mm, report_title)
 
     canvas.setFont("Helvetica-Bold", 8)
     canvas.drawCentredString(page_w / 2, page_h - 26*mm, date_range)
@@ -1713,9 +1741,29 @@ def generate_sale_order_p1_pdf(
     rows: list,
     entity_name: str = "",
     date_range: str = "",
+    variant: str = "p1",   # "p1" or "p3"
+    report_title: str = "",
 ) -> tuple[str, str, str]:
+
+    if not report_title:
+        report_title = "SALE ORDER LISTING (PT-3)" if variant == "p3" else "SALE ORDER LISTING"
+
+    # ── Variant config ────────────────────────────────────────────────────────
+    if variant == "p3":
+        HEADERS    = SO_HEADERS_P3
+        COL_WIDTHS = SO_COL_WIDTHS_P3
+        NUM_COLS   = SO_NUM_COLS_P3
+        overdue_col = 11
+        prefix     = "sale_order_p3"
+    else:
+        HEADERS    = SO_HEADERS
+        COL_WIDTHS = SO_COL_WIDTHS
+        NUM_COLS   = SO_NUM_COLS
+        overdue_col = 14
+        prefix     = "sale_order_p1"
+
     safe_entity = entity_name.replace(" ", "_")[:30] if entity_name else "all"
-    filename = f"sale_order_p1_{safe_entity}_{str(uuid.uuid4())[:8]}.pdf"
+    filename = f"{prefix}_{safe_entity}_{str(uuid.uuid4())[:8]}.pdf"
     filepath = os.path.join(GENERATED_PDFS_DIR, filename)
 
     doc = SimpleDocTemplate(
@@ -1730,21 +1778,18 @@ def generate_sale_order_p1_pdf(
         "so_base", parent=getSampleStyleSheet()["Normal"],
         fontSize=6.5, fontName="Helvetica", leading=8,
     )
-    wrap_style = base_style  # alias
+    wrap_style = base_style
 
-    # Salesman: maroon, bold, 10pt, underline
     salesman_style = ParagraphStyle(
         "so_salesman", parent=getSampleStyleSheet()["Normal"],
         fontSize=10, fontName="Helvetica-Bold", leading=12,
         textColor=SO_MAROON,
     )
-    # Registered/Un-Registered: green, bold, 8.5pt, underline
     reg_style = ParagraphStyle(
         "so_reg", parent=getSampleStyleSheet()["Normal"],
         fontSize=8.5, fontName="Helvetica-Bold", leading=10,
         textColor=SO_GREEN,
     )
-    # Customer code-name: dark blue, bold, 8pt, underline
     customer_style = ParagraphStyle(
         "so_cust", parent=getSampleStyleSheet()["Normal"],
         fontSize=8, fontName="Helvetica-Bold", leading=10,
@@ -1760,11 +1805,10 @@ def generate_sale_order_p1_pdf(
         return Paragraph(str(text) if text else "", style or wrap_style)
 
     def P_ul(text, style):
-        """Paragraph with underline via <u> tag."""
         return Paragraph(f"<u>{text}</u>" if text else "", style)
 
     # ── Build table ───────────────────────────────────────────────────────────
-    table_data = [[Paragraph(h, soh_style) for h in SO_HEADERS]]
+    table_data = [[Paragraph(h, soh_style) for h in HEADERS]]
 
     s_salesman_hdr   = []
     s_reg_hdr        = []
@@ -1797,7 +1841,7 @@ def generate_sale_order_p1_pdf(
             idx = len(table_data)
             s_salesman_hdr.append(idx)
             table_data.append(
-                [P_ul(sname, salesman_style)] + [""] * (len(SO_HEADERS) - 1)
+                [P_ul(sname, salesman_style)] + [""] * (len(HEADERS) - 1)
             )
 
         # Registration header
@@ -1809,7 +1853,7 @@ def generate_sale_order_p1_pdf(
             idx = len(table_data)
             s_reg_hdr.append(idx)
             table_data.append(
-                [P_ul(reg, reg_style)] + [""] * (len(SO_HEADERS) - 1)
+                [P_ul(reg, reg_style)] + [""] * (len(HEADERS) - 1)
             )
 
         # Customer header
@@ -1820,7 +1864,7 @@ def generate_sale_order_p1_pdf(
                 idx = len(table_data)
                 s_customer_hdr.append(idx)
                 table_data.append(
-                    [P_ul(label, customer_style)] + [""] * (len(SO_HEADERS) - 1)
+                    [P_ul(label, customer_style)] + [""] * (len(HEADERS) - 1)
                 )
             continue
 
@@ -1831,10 +1875,10 @@ def generate_sale_order_p1_pdf(
                 idx = len(table_data)
                 s_customer_hdr.append(idx)
                 table_data.append(
-                    [P_ul(label, customer_style)] + [""] * (len(SO_HEADERS) - 1)
+                    [P_ul(label, customer_style)] + [""] * (len(HEADERS) - 1)
                 )
 
-            cus_po = row.get("cus_po_no") or row.get("order_channel") or ""
+            cus_po  = row.get("cus_po_no") or row.get("order_channel") or ""
             overdue = row.get("overdue_days")
             idx = len(table_data)
             s_dashed.append(idx)
@@ -1844,24 +1888,44 @@ def generate_sale_order_p1_pdf(
                         s_overdue_red.append(idx)
                 except Exception:
                     pass
-            table_data.append([
-                str(row.get("oc_no") or ""),          # black — no color cmd
-                _fmt_date(row.get("oc_date")),
-                P(str(cus_po)),                        # wrapped Paragraph
-                P(str(row.get("code") or "")),
-                P(str(row.get("product_name") or "")),
-                _fmt_date(row.get("dlv_date")),
-                P(str(row.get("remarks") or "")),
-                _so_fmt_dec(row.get("rate")),
-                _so_fmt_num(row.get("pcs_qty")),
-                _so_fmt_num(row.get("disp_pcs")),
-                _so_fmt_num(row.get("bal_pcs")),
-                _so_fmt_num(row.get("order_qty_kg")),
-                _so_fmt_num(row.get("dispatch_kg")),
-                _so_fmt_num(row.get("balance_kg")),
-                _so_overdue_str(overdue),
-                str(row.get("status") or ""),
-            ])
+
+            if variant == "p3":
+                table_data.append([
+                    str(row.get("oc_no") or ""),
+                    _fmt_date(row.get("oc_date")),
+                    P(str(cus_po)),
+                    P(str(row.get("code") or "")),
+                    P(str(row.get("product_name") or "")),
+                    _fmt_date(row.get("dlv_date")),
+                    P(str(row.get("remarks") or "")),
+                    _so_fmt_dec(row.get("rate")),
+                    _so_fmt_num(row.get("order_qty_kg")),
+                    _so_fmt_num(row.get("dispatch_kg")),
+                    _so_fmt_num(row.get("balance_kg")),
+                    _so_overdue_str(overdue),
+                    str(row.get("status") or ""),
+                    str(row.get("file_num") or ""),
+                    P(str(row.get("area") or "")),
+                ])
+            else:
+                table_data.append([
+                    str(row.get("oc_no") or ""),
+                    _fmt_date(row.get("oc_date")),
+                    P(str(cus_po)),
+                    P(str(row.get("code") or "")),
+                    P(str(row.get("product_name") or "")),
+                    _fmt_date(row.get("dlv_date")),
+                    P(str(row.get("remarks") or "")),
+                    _so_fmt_dec(row.get("rate")),
+                    _so_fmt_num(row.get("pcs_qty")),
+                    _so_fmt_num(row.get("disp_pcs")),
+                    _so_fmt_num(row.get("bal_pcs")),
+                    _so_fmt_num(row.get("order_qty_kg")),
+                    _so_fmt_num(row.get("dispatch_kg")),
+                    _so_fmt_num(row.get("balance_kg")),
+                    _so_overdue_str(overdue),
+                    str(row.get("status") or ""),
+                ])
 
         elif rt == "order_continuation":
             overdue = row.get("overdue_days")
@@ -1873,66 +1937,111 @@ def generate_sale_order_p1_pdf(
                         s_overdue_red.append(idx)
                 except Exception:
                     pass
-            table_data.append([
-                "", "", "",
-                P(str(row.get("code") or "")),
-                P(str(row.get("product_name") or "")),
-                _fmt_date(row.get("dlv_date")),
-                P(str(row.get("remarks") or "")),
-                _so_fmt_dec(row.get("rate")),
-                _so_fmt_num(row.get("pcs_qty")),
-                _so_fmt_num(row.get("disp_pcs")),
-                _so_fmt_num(row.get("bal_pcs")),
-                _so_fmt_num(row.get("order_qty_kg")),
-                _so_fmt_num(row.get("dispatch_kg")),
-                _so_fmt_num(row.get("balance_kg")),
-                _so_overdue_str(overdue),
-                str(row.get("status") or ""),
-            ])
+
+            if variant == "p3":
+                table_data.append([
+                    "", "", "",
+                    P(str(row.get("code") or "")),
+                    P(str(row.get("product_name") or "")),
+                    _fmt_date(row.get("dlv_date")),
+                    P(str(row.get("remarks") or "")),
+                    _so_fmt_dec(row.get("rate")),
+                    _so_fmt_num(row.get("order_qty_kg")),
+                    _so_fmt_num(row.get("dispatch_kg")),
+                    _so_fmt_num(row.get("balance_kg")),
+                    _so_overdue_str(overdue),
+                    str(row.get("status") or ""),
+                    str(row.get("file_num") or ""),
+                    P(str(row.get("area") or "")),
+                ])
+            else:
+                table_data.append([
+                    "", "", "",
+                    P(str(row.get("code") or "")),
+                    P(str(row.get("product_name") or "")),
+                    _fmt_date(row.get("dlv_date")),
+                    P(str(row.get("remarks") or "")),
+                    _so_fmt_dec(row.get("rate")),
+                    _so_fmt_num(row.get("pcs_qty")),
+                    _so_fmt_num(row.get("disp_pcs")),
+                    _so_fmt_num(row.get("bal_pcs")),
+                    _so_fmt_num(row.get("order_qty_kg")),
+                    _so_fmt_num(row.get("dispatch_kg")),
+                    _so_fmt_num(row.get("balance_kg")),
+                    _so_overdue_str(overdue),
+                    str(row.get("status") or ""),
+                ])
 
         elif rt == "customer_total":
             idx = len(table_data)
             s_customer_total.append(idx)
-            table_data.append([
-                "", "", "", "", "", "", "Total", "",
-                _so_fmt_num(row.get("pcs_qty")),
-                _so_fmt_num(row.get("disp_pcs")),
-                _so_fmt_num(row.get("bal_pcs")),
-                _so_fmt_num(row.get("order_qty_kg")),
-                _so_fmt_num(row.get("dispatch_kg")),
-                _so_fmt_num(row.get("balance_kg")),
-                "", "",
-            ])
+            if variant == "p3":
+                table_data.append([
+                    "", "", "", "", "", "", "Total", "",
+                    _so_fmt_num(row.get("order_qty_kg")),
+                    _so_fmt_num(row.get("dispatch_kg")),
+                    _so_fmt_num(row.get("balance_kg")),
+                    "", "", "", "",
+                ])
+            else:
+                table_data.append([
+                    "", "", "", "", "", "", "Total", "",
+                    _so_fmt_num(row.get("pcs_qty")),
+                    _so_fmt_num(row.get("disp_pcs")),
+                    _so_fmt_num(row.get("bal_pcs")),
+                    _so_fmt_num(row.get("order_qty_kg")),
+                    _so_fmt_num(row.get("dispatch_kg")),
+                    _so_fmt_num(row.get("balance_kg")),
+                    "", "",
+                ])
             current_customer = None
 
         elif rt == "salesman_total":
             idx = len(table_data)
             s_salesman_total.append(idx)
-            table_data.append([
-                "", "", "", "", "", "", "Salesman Total", "",
-                _so_fmt_num(row.get("pcs_qty")),
-                _so_fmt_num(row.get("disp_pcs")),
-                _so_fmt_num(row.get("bal_pcs")),
-                _so_fmt_num(row.get("order_qty_kg")),
-                _so_fmt_num(row.get("dispatch_kg")),
-                _so_fmt_num(row.get("balance_kg")),
-                "", "",
-            ])
+            if variant == "p3":
+                table_data.append([
+                    "", "", "", "", "", "", "Salesman Total", "",
+                    _so_fmt_num(row.get("order_qty_kg")),
+                    _so_fmt_num(row.get("dispatch_kg")),
+                    _so_fmt_num(row.get("balance_kg")),
+                    "", "", "", "",
+                ])
+            else:
+                table_data.append([
+                    "", "", "", "", "", "", "Salesman Total", "",
+                    _so_fmt_num(row.get("pcs_qty")),
+                    _so_fmt_num(row.get("disp_pcs")),
+                    _so_fmt_num(row.get("bal_pcs")),
+                    _so_fmt_num(row.get("order_qty_kg")),
+                    _so_fmt_num(row.get("dispatch_kg")),
+                    _so_fmt_num(row.get("balance_kg")),
+                    "", "",
+                ])
             current_salesman = None
 
         elif rt == "grand_total":
             idx = len(table_data)
             s_grand_total.append(idx)
-            table_data.append([
-                "", "", "", "", "", "", "Grand Total", "",
-                _so_fmt_num(row.get("pcs_qty")),
-                _so_fmt_num(row.get("disp_pcs")),
-                _so_fmt_num(row.get("bal_pcs")),
-                _so_fmt_num(row.get("order_qty_kg")),
-                _so_fmt_num(row.get("dispatch_kg")),
-                _so_fmt_num(row.get("balance_kg")),
-                "", "",
-            ])
+            if variant == "p3":
+                table_data.append([
+                    "", "", "", "", "", "", "Grand Total", "",
+                    _so_fmt_num(row.get("order_qty_kg")),
+                    _so_fmt_num(row.get("dispatch_kg")),
+                    _so_fmt_num(row.get("balance_kg")),
+                    "", "", "", "",
+                ])
+            else:
+                table_data.append([
+                    "", "", "", "", "", "", "Grand Total", "",
+                    _so_fmt_num(row.get("pcs_qty")),
+                    _so_fmt_num(row.get("disp_pcs")),
+                    _so_fmt_num(row.get("bal_pcs")),
+                    _so_fmt_num(row.get("order_qty_kg")),
+                    _so_fmt_num(row.get("dispatch_kg")),
+                    _so_fmt_num(row.get("balance_kg")),
+                    "", "",
+                ])
 
     if len(table_data) <= 1:
         raise ValueError("No sale order data to render.")
@@ -1957,18 +2066,14 @@ def generate_sale_order_p1_pdf(
         ("BOTTOMPADDING", (0, 0), (-1, 0), 5),
 
         # Numeric cols right-align
-        *[("ALIGN", (c, 1), (c, -1), "RIGHT") for c in SO_NUM_COLS],
+        *[("ALIGN", (c, 1), (c, -1), "RIGHT") for c in NUM_COLS],
         *[("ALIGN", (c, 1), (c, -1), "LEFT")  for c in range(0, 7)],
-        ("ALIGN", (15, 1), (15, -1), "LEFT"),
-
-        # OC# stays black (default — no TEXTCOLOR cmd)
+        ("ALIGN", (len(HEADERS) - 1, 1), (len(HEADERS) - 1, -1), "LEFT"),
     ]
 
-    # Dashed separators between data rows
     for r in s_dashed:
         cmds.append(("LINEBELOW", (0, r), (-1, r), 0.4, colors.HexColor("#bbbbbb")))
 
-    # Salesman header rows — span, big top padding, suppress lines
     for r in s_salesman_hdr:
         cmds += [
             ("SPAN",          (0, r), (-1, r)),
@@ -1978,7 +2083,6 @@ def generate_sale_order_p1_pdf(
             ("LINEBELOW",     (0, r), (-1, r), 0, WHITE),
         ]
 
-    # Registration header rows — span, suppress lines
     for r in s_reg_hdr:
         cmds += [
             ("SPAN",          (0, r), (-1, r)),
@@ -1987,7 +2091,6 @@ def generate_sale_order_p1_pdf(
             ("LINEBELOW",     (0, r), (-1, r), 0, WHITE),
         ]
 
-    # Customer header rows — span, suppress lines
     for r in s_customer_hdr:
         cmds += [
             ("SPAN",          (0, r), (-1, r)),
@@ -1996,15 +2099,13 @@ def generate_sale_order_p1_pdf(
             ("LINEBELOW",     (0, r), (-1, r), 0, WHITE),
         ]
 
-    # Overdue red
     for r in s_overdue_red:
-        cmds.append(("TEXTCOLOR", (14, r), (14, r), DARK_RED))
+        cmds.append(("TEXTCOLOR", (overdue_col, r), (overdue_col, r), DARK_RED))
 
-    # Customer Total box
     for r in s_customer_total:
         cmds += [
             ("FONTNAME",      (6, r), (-1, r), "Helvetica-Bold"),
-            ("FONTSIZE",      (6, r), (6,  r), 7),       # label only
+            ("FONTSIZE",      (6, r), (6,  r), 7),
             ("FONTSIZE",      (7, r), (-1, r), 6.5),
             ("TEXTCOLOR",     (6, r), (6,  r), BLACK),
             ("ALIGN",         (6, r), (6,  r), "LEFT"),
@@ -2014,11 +2115,10 @@ def generate_sale_order_p1_pdf(
             ("LINEBELOW",     (0, r), (5,  r), 0, WHITE),
         ]
 
-    # Salesman Total box — maroon label
     for r in s_salesman_total:
         cmds += [
             ("FONTNAME",      (6, r), (-1, r), "Helvetica-Bold"),
-            ("FONTSIZE",      (6, r), (6,  r), 7),       # label only
+            ("FONTSIZE",      (6, r), (6,  r), 7),
             ("FONTSIZE",      (7, r), (-1, r), 6.5),
             ("TEXTCOLOR",     (6, r), (6,  r), SO_MAROON),
             ("ALIGN",         (6, r), (6,  r), "LEFT"),
@@ -2028,12 +2128,11 @@ def generate_sale_order_p1_pdf(
             ("LINEBELOW",     (0, r), (5,  r), 0, WHITE),
         ]
 
-    # Grand Total box — green label, thicker border
     for r in s_grand_total:
         cmds += [
             ("FONTNAME",      (6, r), (-1, r), "Helvetica-Bold"),
-            ("FONTSIZE",      (6, r), (6,  r), 7),       # label only
-            ("FONTSIZE",      (7, r), (-1, r), 6.5), 
+            ("FONTSIZE",      (6, r), (6,  r), 7),
+            ("FONTSIZE",      (7, r), (-1, r), 6.5),
             ("TEXTCOLOR",     (6, r), (6,  r), SO_GREEN),
             ("ALIGN",         (6, r), (6,  r), "LEFT"),
             ("BOX",           (6, r), (-1, r), 1.4, BLACK),
@@ -2042,22 +2141,21 @@ def generate_sale_order_p1_pdf(
             ("LINEBELOW",     (0, r), (5,  r), 0, WHITE),
         ]
 
-    t = Table(table_data, colWidths=SO_COL_WIDTHS, repeatRows=1)
+    t = Table(table_data, colWidths=COL_WIDTHS, repeatRows=1)
     t.setStyle(TableStyle(cmds))
 
     _dr = date_range or datetime.now().strftime("From Date: %d/%m/%Y  To Date: %d/%m/%Y")
 
     def _first_page(canvas, doc):
-        _so_draw_header(canvas, doc, _dr)
+        _so_draw_header(canvas, doc, _dr, report_title=report_title)
         _so_draw_footer(canvas, doc)
 
     def _later_pages(canvas, doc):
-        _so_draw_header(canvas, doc, _dr)
+        _so_draw_header(canvas, doc, _dr, report_title=report_title)
         _so_draw_footer(canvas, doc)
 
     doc.build([t], onFirstPage=_first_page, onLaterPages=_later_pages)
     return filepath, filename, _make_url(filename)
-
 # ── Utilities ──
 
 def cleanup_pdf_folder(max_keep: int = 20):
