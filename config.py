@@ -69,3 +69,13 @@ GENERATED_PDFS_DIR = os.path.join(BASE_DIR, "generated_pdfs")
 # ── Public base URL (override so download links use the correct VM address) ──
 # Set this in .env as BASE_URL=http://192.168.40.31:8000 (no trailing slash)
 BASE_URL = os.getenv("BASE_URL", "")
+
+# ── Azure OpenAI Token Pricing (USD per 1K tokens) ──
+# Update these to match your Azure pricing tier
+GPT4O_INPUT_RATE_PER_1K  = 0.0025   # $2.50 per 1M = $0.0025 per 1K
+GPT4O_OUTPUT_RATE_PER_1K = 0.010    # $10.00 per 1M = $0.010 per 1K
+GPT4O_MINI_INPUT_RATE_PER_1K  = 0.000165
+GPT4O_MINI_OUTPUT_RATE_PER_1K = 0.000660
+
+# Whisper pricing (USD per minute of audio)
+WHISPER_RATE_PER_MINUTE = 0.006  # $0.006/min

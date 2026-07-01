@@ -16,7 +16,7 @@ from routes.auth_routes import router as auth_router
 from routes.chat_routes import router as chat_router
 from routes.document_routes import router as document_router
 from routes.transcribe_routes import router as transcribe_router
-
+from database import create_chat_tables, create_api_usage_table
 
 scheduler = AsyncIOScheduler()
 
@@ -26,6 +26,7 @@ async def lifespan(app):
     loop.set_default_executor(ThreadPoolExecutor(max_workers=20))
     create_users_table()
     create_chat_tables()
+    create_api_usage_table()
     scheduler.start()
     print("[SERVER] Started")
     yield

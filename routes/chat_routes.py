@@ -21,6 +21,9 @@ from agents.stock_p3_agent import run_agent_stream as run_stock_p3_stream
 from agents.sale_order_p1_agent import run_agent_stream as run_sale_order_p1_stream
 from agents.sale_order_p3_agent import run_agent_stream as run_sale_order_p3_stream
 
+from database import get_engine, record_api_usage
+from config import GPT4O_INPUT_RATE_PER_1K, GPT4O_OUTPUT_RATE_PER_1K, AZURE_DEPLOYMENT
+
 router = APIRouter(tags=["chat"])
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -194,13 +197,38 @@ async def chat_stream(req: ChatRequest, current_user: dict = Depends(get_current
             tool_hint = " [User wants to find and extract sales tax invoice PDFs]"
         history.append(HumanMessage(content=req.message + tool_hint))
 
+        
+        # with this:
+        collected_usage = {}
         try:
             async for chunk in run_agent(session_key, history):
-                full_answer += chunk
-                yield f"data: {json.dumps({'chunk': chunk})}\n\n"
+                if chunk.startswith("\x00USAGE:"):
+                    import json as _json
+                    raw = _json.loads(chunk[7:])
+                    # accumulate across multiple LLM calls (tool use = multiple calls)
+                    collected_usage["input_tokens"] = collected_usage.get("input_tokens", 0) + raw.get("input_tokens", 0)
+                    collected_usage["output_tokens"] = collected_usage.get("output_tokens", 0) + raw.get("output_tokens", 0)
+                else:
+                    full_answer += chunk
+                    yield f"data: {json.dumps({'chunk': chunk})}\n\n"
         except Exception as e:
             full_answer = f"An error occurred: {str(e)}"
             yield f"data: {json.dumps({'chunk': full_answer})}\n\n"
+
+        # Track token usage
+        try:
+            if collected_usage:
+                input_tokens  = collected_usage.get("input_tokens", 0)
+                output_tokens = collected_usage.get("output_tokens", 0)
+                cost = (input_tokens * GPT4O_INPUT_RATE_PER_1K / 1000) + \
+                    (output_tokens * GPT4O_OUTPUT_RATE_PER_1K / 1000)
+                asyncio.create_task(asyncio.to_thread(
+                    record_api_usage,
+                    user_id, req.session_id, req.agent_type,
+                    AZURE_DEPLOYMENT, input_tokens, output_tokens, cost
+                ))
+        except Exception as e:
+            print(f"[usage tracking] failed: {e}")
 
         # Capture draft if agent produced one
         capture_draft_from_llm_output(full_answer, session_key)

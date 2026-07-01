@@ -28,7 +28,6 @@ VALID_AGENTS = ["receivable", "payable", "sales_tax", "stock_p1", "stock_p3", "s
 def get_engine():
     return create_engine(DB_URL)
 
-
 def create_users_table():
     engine = get_engine()
     with engine.connect() as conn:
@@ -41,17 +40,29 @@ def create_users_table():
                 password_hash VARCHAR(255) NOT NULL,
                 access_scope VARCHAR(100) DEFAULT 'receivable,payable,sales_tax,stock_p1,stock_p3,sale_order_p1,sale_order_p3',
                 created_at TIMESTAMP DEFAULT NOW(),
-                last_login TIMESTAMP
+                last_login TIMESTAMP,
+                total_input_tokens BIGINT DEFAULT 0,
+                total_output_tokens BIGINT DEFAULT 0,
+                total_cost_usd NUMERIC(10,6) DEFAULT 0
             )
         """))
-        # Migrate old scope values if column already exists
         conn.execute(text("""
             UPDATE users SET access_scope = 'receivable,payable,sales_tax,stock_p1,stock_p3,sale_order_p1,sale_order_p3' 
             WHERE access_scope = 'both'
         """))
+        # Migrate existing users table if columns don't exist yet
+        for col, coltype in [
+            ("total_input_tokens", "BIGINT DEFAULT 0"),
+            ("total_output_tokens", "BIGINT DEFAULT 0"),
+            ("total_cost_usd", "NUMERIC(10,6) DEFAULT 0"),
+        ]:
+            try:
+                conn.execute(text(f"ALTER TABLE users ADD COLUMN {col} {coltype}"))
+                conn.commit()
+            except Exception:
+                conn.rollback()
         conn.commit()
     print("Users table ready")
-
 
 def hash_password(password: str) -> str:
     return pwd_context.hash(password[:72])

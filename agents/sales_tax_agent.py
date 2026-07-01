@@ -21,6 +21,7 @@ llm = AzureChatOpenAI(
     azure_deployment=AZURE_DEPLOYMENT,
     temperature=0,
     streaming=True,
+    stream_usage=True,
 )
 
 SYSTEM_PROMPT = """You are a Sales Tax Invoice assistant for Printech Packages (Pvt.) Ltd.
@@ -182,3 +183,11 @@ async def run_agent_stream(session_key: str, messages: list):
             chunk = event.get("data", {}).get("chunk")
             if chunk and hasattr(chunk, "content") and chunk.content:
                 yield chunk.content
+        elif kind == "on_chat_model_end":
+            output = event.get("data", {}).get("output")
+            if output:
+                usage = getattr(output, "usage_metadata", None)
+                if usage:
+                    # yield a special sentinel with token counts
+                    import json
+                    yield f"\x00USAGE:{json.dumps(usage)}"

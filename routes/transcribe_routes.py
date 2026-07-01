@@ -3,12 +3,14 @@ Audio transcription route — converts speech to text using Azure Whisper.
 """
 
 import os
+import wave
 import tempfile
 from fastapi import APIRouter, UploadFile, File, Depends
 from openai import AzureOpenAI as AzureOpenAIClient
 
 from auth import get_current_user
-from config import WHISPER_ENDPOINT, WHISPER_API_KEY, WHISPER_DEPLOYMENT
+from config import WHISPER_ENDPOINT, WHISPER_API_KEY, WHISPER_DEPLOYMENT, WHISPER_RATE_PER_MINUTE
+from database import record_api_usage
 
 router = APIRouter(tags=["transcribe"])
 
@@ -41,8 +43,27 @@ async def transcribe_audio(
             transcript = whisper_client.audio.translations.create(
                 model=WHISPER_DEPLOYMENT,
                 file=audio_file,
-                prompt="Printech Packages aging receivables payables. Customer: Continental Biscuits, Shan Foods. Supplier: DIC Pakistan, Bulleh Shah."
             )
+
+        # Track Whisper usage
+        try:
+            with wave.open(tmp_wav_path, "rb") as wf:
+                duration_seconds = wf.getnframes() / wf.getframerate()
+            duration_minutes = duration_seconds / 60
+            whisper_cost = duration_minutes * WHISPER_RATE_PER_MINUTE
+            user_id = current_user.get("user_id")
+            if user_id:
+                record_api_usage(
+                    user_id=user_id,
+                    conversation_id=None,
+                    agent="whisper",
+                    model=WHISPER_DEPLOYMENT,
+                    input_tokens=0,
+                    output_tokens=0,
+                    cost_usd=whisper_cost,
+                )
+        except Exception as e:
+            print(f"[whisper usage tracking] failed: {e}")
 
         return {"transcript": transcript.text}
 
