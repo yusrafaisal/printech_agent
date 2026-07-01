@@ -34,7 +34,7 @@ DB_URI = f"postgresql+psycopg2://{DB_USER}:{DB_PASSWORD}@{DB_HOST}:{DB_PORT}/{DB
 SECRET_KEY = os.getenv("SECRET_KEY", "fallback-secret-key")
 
 # ── App Limits ──
-MAX_CONVERSATIONS = 5
+MAX_CONVERSATIONS = 500
 MAX_MESSAGES_PER_CONVERSATION = 50  # user messages only
 
 # ── Logging ──
