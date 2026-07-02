@@ -21,7 +21,7 @@ function getApiBaseUrl() {
   }
   return DEFAULT_LOCAL_API;
 }
-const MAX_CONVERSATIONS = 500;
+const MAX_CONVERSATIONS = 50;
 const MAX_MESSAGES = 50;
 
 type Message = {
