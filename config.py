@@ -47,6 +47,7 @@ CORS_ORIGINS = [
     "http://192.168.40.31:3000",
     "http://192.168.40.31",
     "https://192.168.40.31",
+    "https://chat.printechpackages.com",
 ]
 
 # ── Email (SMTP) ──
