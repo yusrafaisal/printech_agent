@@ -226,66 +226,68 @@ export default function UsagePage() {
                 {/* Per-user table */}
                 <div className="bg-white/5 border border-white/10 rounded-2xl p-5 mb-6">
                     <h2 className="text-sm font-medium mb-4">Usage per User</h2>
-                    <table className="w-full text-xs">
-                        <thead>
-                            <tr className="text-white/30 border-b border-white/10">
-                                <th className="text-left pb-2 font-medium">User</th>
-                                <th className="text-left pb-2 font-medium">Employee ID</th>
-                                <th className="text-right pb-2 font-medium">Input Tokens</th>
-                                <th className="text-right pb-2 font-medium">Output Tokens</th>
-                                <th className="text-right pb-2 font-medium">Cost (USD)</th>
-                                <th className="text-right pb-2 font-medium">Last Login</th>
-                                <th className="pb-2"></th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {users.map((u) => {
-                                const name = `${u.first_name} ${u.last_name}`;
-                                const isSelected = selectedUser === name;
-                                return (
-                                    <Fragment key={u.id}>
-                                        <tr
-                                            className="border-b border-white/5 hover:bg-white/5 transition-all cursor-pointer"
-                                            onClick={() => setSelectedUser(isSelected ? null : name)}
-                                        >
-                                            <td className="py-2.5 text-white font-medium">{name}</td>
-                                            <td className="py-2.5 text-white/40">{u.employee_id}</td>
-                                            <td className="py-2.5 text-right text-white/70">{u.total_input_tokens.toLocaleString()}</td>
-                                            <td className="py-2.5 text-right text-white/70">{u.total_output_tokens.toLocaleString()}</td>
-                                            <td className="py-2.5 text-right font-medium text-white">${Number(u.total_cost_usd).toFixed(4)}</td>
-                                            <td className="py-2.5 text-right text-white/30">
-                                                {u.last_login ? new Date(u.last_login).toLocaleDateString() : "Never"}
-                                            </td>
-                                            <td className="py-2.5 text-right text-white/30 pl-2">
-                                                {isSelected ? "▲" : "▼"}
-                                            </td>
-                                        </tr>
-                                        {isSelected && userBreakdown.length > 0 && (
-                                            <tr>
-                                                <td colSpan={7} className="pb-3 pt-1 px-2">
-                                                    <div className="bg-white/5 rounded-xl p-3 grid grid-cols-4 gap-2">
-                                                        {userBreakdown.map((b) => (
-                                                            <div key={b.agent} className="bg-black/30 rounded-lg p-2.5">
-                                                                <div className="flex items-center gap-1.5 mb-1">
-                                                                    <div
-                                                                        className="w-2 h-2 rounded-full"
-                                                                        style={{ backgroundColor: AGENT_COLORS[b.agent] || "#6b7280" }}
-                                                                    />
-                                                                    <span className="text-white/60 text-[10px]">{AGENT_LABELS[b.agent] || b.agent}</span>
-                                                                </div>
-                                                                <p className="text-white text-xs font-medium">${Number(b.cost_usd).toFixed(4)}</p>
-                                                                <p className="text-white/30 text-[10px]">{b.input_tokens.toLocaleString()} in · {b.output_tokens.toLocaleString()} out</p>
-                                                            </div>
-                                                        ))}
-                                                    </div>
+                    <div className="overflow-x-auto -mx-5 px-5">
+                        <table className="w-full text-xs min-w-[640px]">
+                            <thead>
+                                <tr className="text-white/30 border-b border-white/10">
+                                    <th className="text-left pb-2 font-medium whitespace-nowrap">User</th>
+                                    <th className="text-left pb-2 font-medium whitespace-nowrap">Employee ID</th>
+                                    <th className="text-right pb-2 font-medium whitespace-nowrap">Input Tokens</th>
+                                    <th className="text-right pb-2 font-medium whitespace-nowrap">Output Tokens</th>
+                                    <th className="text-right pb-2 font-medium whitespace-nowrap">Cost (USD)</th>
+                                    <th className="text-right pb-2 font-medium whitespace-nowrap">Last Login</th>
+                                    <th className="pb-2"></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {users.map((u) => {
+                                    const name = `${u.first_name} ${u.last_name}`;
+                                    const isSelected = selectedUser === name;
+                                    return (
+                                        <Fragment key={u.id}>
+                                            <tr
+                                                className="border-b border-white/5 hover:bg-white/5 transition-all cursor-pointer"
+                                                onClick={() => setSelectedUser(isSelected ? null : name)}
+                                            >
+                                                <td className="py-2.5 text-white font-medium whitespace-nowrap">{name}</td>
+                                                <td className="py-2.5 text-white/40 whitespace-nowrap">{u.employee_id}</td>
+                                                <td className="py-2.5 text-right text-white/70 whitespace-nowrap">{u.total_input_tokens.toLocaleString()}</td>
+                                                <td className="py-2.5 text-right text-white/70 whitespace-nowrap">{u.total_output_tokens.toLocaleString()}</td>
+                                                <td className="py-2.5 text-right font-medium text-white whitespace-nowrap">${Number(u.total_cost_usd).toFixed(4)}</td>
+                                                <td className="py-2.5 text-right text-white/30 whitespace-nowrap">
+                                                    {u.last_login ? new Date(u.last_login).toLocaleDateString() : "Never"}
+                                                </td>
+                                                <td className="py-2.5 text-right text-white/30 pl-2 whitespace-nowrap">
+                                                    {isSelected ? "▲" : "▼"}
                                                 </td>
                                             </tr>
-                                        )}
-                                    </Fragment>
-                                );
-                            })}
-                        </tbody>
-                    </table>
+                                            {isSelected && userBreakdown.length > 0 && (
+                                                <tr>
+                                                    <td colSpan={7} className="pb-3 pt-1 px-2">
+                                                        <div className="bg-white/5 rounded-xl p-3 grid grid-cols-4 gap-2 min-w-[560px]">
+                                                            {userBreakdown.map((b) => (
+                                                                <div key={b.agent} className="bg-black/30 rounded-lg p-2.5">
+                                                                    <div className="flex items-center gap-1.5 mb-1">
+                                                                        <div
+                                                                            className="w-2 h-2 rounded-full"
+                                                                            style={{ backgroundColor: AGENT_COLORS[b.agent] || "#6b7280" }}
+                                                                        />
+                                                                        <span className="text-white/60 text-[10px]">{AGENT_LABELS[b.agent] || b.agent}</span>
+                                                                    </div>
+                                                                    <p className="text-white text-xs font-medium">${Number(b.cost_usd).toFixed(4)}</p>
+                                                                    <p className="text-white/30 text-[10px]">{b.input_tokens.toLocaleString()} in · {b.output_tokens.toLocaleString()} out</p>
+                                                                </div>
+                                                            ))}
+                                                        </div>
+                                                    </td>
+                                                </tr>
+                                            )}
+                                        </Fragment>
+                                    );
+                                })}
+                            </tbody>
+                        </table>
+                    </div>
                 </div>
 
                 <p className="text-center text-white/20 text-xs">
