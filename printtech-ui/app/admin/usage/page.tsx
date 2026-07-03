@@ -87,7 +87,7 @@ export default function UsagePage() {
             setLoading(false);
             return;
         }
-        fetch(`${API}/admin/usage`, {
+        fetch(`${API}/admin/usage-data`, {
             headers: { Authorization: `Bearer ${token}` },
         })
             .then((r) => r.json())
