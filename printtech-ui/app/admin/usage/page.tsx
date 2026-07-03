@@ -80,7 +80,8 @@ export default function UsagePage() {
     const [selectedUser, setSelectedUser] = useState<string | null>(null);
 
     useEffect(() => {
-        const token = sessionStorage.getItem("adminToken");
+        const params = new URLSearchParams(window.location.search);
+        const token = params.get("token");
         if (!token) {
             setError("Not authenticated. Go back to admin panel and log in.");
             setLoading(false);

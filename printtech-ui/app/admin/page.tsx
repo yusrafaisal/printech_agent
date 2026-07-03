@@ -131,76 +131,76 @@ export default function AdminPage() {
     );
   }
 
-// ── ADMIN LOGIN SCREEN ──
-if (!adminToken) {
-  return (
-    <div className="min-h-screen bg-black flex flex-col">
+  // ── ADMIN LOGIN SCREEN ──
+  if (!adminToken) {
+    return (
+      <div className="min-h-screen bg-black flex flex-col">
 
-      {/* Top bar */}
-      <div className="w-full border-b border-white/10 px-6 py-3">
-        <button
-          onClick={() => window.location.href = "/login"}
-          className="flex items-center gap-1.5 text-white/40 hover:text-white/70 text-xs transition-all"
-        >
-          <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
-            <path d="M9 2L4 7l5 5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
-          </svg>
-          Back to Login
-        </button>
-      </div>
-
-      {/* Centered content */}
-      <div className="flex-1 flex items-center justify-center px-4">
-        <div className="w-full max-w-sm">
-          <div className="flex flex-col items-center mb-10">
-            <div className="w-14 h-14 rounded-2xl bg-white flex items-center justify-center mb-4">
-              <svg width="30" height="30" viewBox="0 0 18 18" fill="none">
-                <rect x="2" y="2" width="6" height="6" fill="black" />
-                <rect x="10" y="2" width="6" height="6" fill="black" />
-                <rect x="2" y="10" width="6" height="6" fill="black" />
-                <rect x="10" y="10" width="3" height="3" fill="black" />
-                <rect x="13" y="13" width="3" height="3" fill="black" />
-              </svg>
-            </div>
-            <h1 className="text-white font-semibold text-xl tracking-wide">Printech</h1>
-            <p className="text-white/60 text-sm tracking-widest uppercase mt-1">Admin Panel</p>
-          </div>
-          <div className="bg-white/5 border border-white/10 rounded-2xl p-6">
-            <h2 className="text-white font-semibold text-base mb-1 text-center">Administrator Login</h2>
-            <p className="text-white/35 text-xs text-center mb-5">Only administrators can access this panel</p>
-            <div className="space-y-3">
-              <div>
-                <Label text="Admin ID" />
-                <input value={adminForm.employee_id}
-                  onChange={(e) => { setAdminForm((p) => ({ ...p, employee_id: e.target.value })); setAdminError(""); }}
-                  onKeyDown={handleAdminKeyDown} placeholder="administrator"
-                  className="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white placeholder-white/20 outline-none focus:border-white/30 transition-colors" />
-              </div>
-              <div>
-                <Label text="Password" />
-                <input type="password" value={adminForm.password}
-                  onChange={(e) => { setAdminForm((p) => ({ ...p, password: e.target.value })); setAdminError(""); }}
-                  onKeyDown={handleAdminKeyDown} placeholder="••••••••"
-                  className="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white placeholder-white/20 outline-none focus:border-white/30 transition-colors" />
-              </div>
-            </div>
-            {adminError && (
-              <div className="mt-4 px-3 py-2.5 bg-red-500/10 border border-red-500/20 rounded-xl">
-                <p className="text-red-400 text-xs">{adminError}</p>
-              </div>
-            )}
-            <button onClick={handleAdminLogin} disabled={adminLoading}
-              className="w-full mt-5 py-3 bg-white hover:bg-white/90 disabled:opacity-50 text-black text-sm font-semibold rounded-xl transition-all">
-              {adminLoading ? "Verifying..." : "Access Admin Panel"}
-            </button>
-          </div>
-          <p className="text-center text-white/30 text-xs mt-6">Printech Packages (Pvt.) Ltd. · Internal Use Only</p>
+        {/* Top bar */}
+        <div className="w-full border-b border-white/10 px-6 py-3">
+          <button
+            onClick={() => window.location.href = "/login"}
+            className="flex items-center gap-1.5 text-white/40 hover:text-white/70 text-xs transition-all"
+          >
+            <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+              <path d="M9 2L4 7l5 5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            Back to Login
+          </button>
         </div>
-      </div>
 
-    </div>
-  );
-}
+        {/* Centered content */}
+        <div className="flex-1 flex items-center justify-center px-4">
+          <div className="w-full max-w-sm">
+            <div className="flex flex-col items-center mb-10">
+              <div className="w-14 h-14 rounded-2xl bg-white flex items-center justify-center mb-4">
+                <svg width="30" height="30" viewBox="0 0 18 18" fill="none">
+                  <rect x="2" y="2" width="6" height="6" fill="black" />
+                  <rect x="10" y="2" width="6" height="6" fill="black" />
+                  <rect x="2" y="10" width="6" height="6" fill="black" />
+                  <rect x="10" y="10" width="3" height="3" fill="black" />
+                  <rect x="13" y="13" width="3" height="3" fill="black" />
+                </svg>
+              </div>
+              <h1 className="text-white font-semibold text-xl tracking-wide">Printech</h1>
+              <p className="text-white/60 text-sm tracking-widest uppercase mt-1">Admin Panel</p>
+            </div>
+            <div className="bg-white/5 border border-white/10 rounded-2xl p-6">
+              <h2 className="text-white font-semibold text-base mb-1 text-center">Administrator Login</h2>
+              <p className="text-white/35 text-xs text-center mb-5">Only administrators can access this panel</p>
+              <div className="space-y-3">
+                <div>
+                  <Label text="Admin ID" />
+                  <input value={adminForm.employee_id}
+                    onChange={(e) => { setAdminForm((p) => ({ ...p, employee_id: e.target.value })); setAdminError(""); }}
+                    onKeyDown={handleAdminKeyDown} placeholder="administrator"
+                    className="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white placeholder-white/20 outline-none focus:border-white/30 transition-colors" />
+                </div>
+                <div>
+                  <Label text="Password" />
+                  <input type="password" value={adminForm.password}
+                    onChange={(e) => { setAdminForm((p) => ({ ...p, password: e.target.value })); setAdminError(""); }}
+                    onKeyDown={handleAdminKeyDown} placeholder="••••••••"
+                    className="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white placeholder-white/20 outline-none focus:border-white/30 transition-colors" />
+                </div>
+              </div>
+              {adminError && (
+                <div className="mt-4 px-3 py-2.5 bg-red-500/10 border border-red-500/20 rounded-xl">
+                  <p className="text-red-400 text-xs">{adminError}</p>
+                </div>
+              )}
+              <button onClick={handleAdminLogin} disabled={adminLoading}
+                className="w-full mt-5 py-3 bg-white hover:bg-white/90 disabled:opacity-50 text-black text-sm font-semibold rounded-xl transition-all">
+                {adminLoading ? "Verifying..." : "Access Admin Panel"}
+              </button>
+            </div>
+            <p className="text-center text-white/30 text-xs mt-6">Printech Packages (Pvt.) Ltd. · Internal Use Only</p>
+          </div>
+        </div>
+
+      </div>
+    );
+  }
   // ── USER CREATION SCREEN ──
   return (
     <div className="min-h-screen bg-black">
@@ -223,8 +223,7 @@ if (!adminToken) {
         <div className="flex items-center gap-3">
           <button
             onClick={() => {
-              sessionStorage.setItem("adminToken", adminToken!);
-              window.location.href = "/admin/usage";
+              window.location.href = `/admin/usage?token=${adminToken}`;
             }}
             className="px-3 py-1.5 text-xs font-medium text-white/70 border border-white/10 rounded-lg hover:border-white/30 hover:text-white transition-all"
           >
