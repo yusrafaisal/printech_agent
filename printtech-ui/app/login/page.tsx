@@ -92,7 +92,7 @@ export default function LoginPage() {
             </svg>
           </div>
           <h1 className="text-white font-semibold text-xl tracking-wide">
-            PrintTech
+            Printech
           </h1>
           <p className="text-white/50 text-sm tracking-widest uppercase mt-1">
             Assistant
@@ -150,13 +150,13 @@ export default function LoginPage() {
         <p className="text-center mt-6">
           <a
             href="/admin"
-            className="text-white/50 text-xs hover:text-white/70 transition-colors"
+            className="text-white/50 text-sm hover:text-white/70 transition-colors"
           >
             Admin?
           </a>
         </p>
         <p className="text-center text-white/50 text-xs mt-2">
-          PrintTech Packages (Pvt.) Ltd. · Internal Use Only
+          Printech Packages (Pvt.) Ltd. · Internal Use Only
         </p>
       </div>
     </div>

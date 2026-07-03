@@ -401,3 +401,62 @@ async def clear_session(session_id: str, current_user: dict = Depends(get_curren
     session_key = _session_key(current_user["user_id"], session_id)
     _histories.pop(session_key, None)
     return {"status": "cleared"}
+
+
+@router.get("/admin/usage")
+async def get_usage_stats(current_user: dict = Depends(get_current_user)):
+    # Admin-only check — reuse the role field set during admin token creation
+    if current_user.get("role") != "admin":
+        from fastapi import HTTPException
+        raise HTTPException(status_code=403, detail="Admin access required.")
+
+    engine = get_engine()
+    with engine.connect() as conn:
+        # Per-user totals
+        users = conn.execute(text("""
+            SELECT u.id, u.first_name, u.last_name, u.employee_id,
+                   u.total_input_tokens, u.total_output_tokens,
+                   COALESCE(u.total_cost_usd, 0) as total_cost_usd,
+                   u.last_login
+            FROM users u
+            ORDER BY u.total_cost_usd DESC
+        """)).fetchall()
+
+        # Per-agent breakdown (all users combined)
+        by_agent = conn.execute(text("""
+            SELECT agent,
+                   SUM(input_tokens) as input_tokens,
+                   SUM(output_tokens) as output_tokens,
+                   SUM(cost_usd) as cost_usd
+            FROM api_usage
+            GROUP BY agent
+            ORDER BY cost_usd DESC
+        """)).fetchall()
+
+        # Daily cost trend (last 30 days)
+        daily = conn.execute(text("""
+            SELECT DATE(created_at) as date, SUM(cost_usd) as cost_usd
+            FROM api_usage
+            WHERE created_at >= NOW() - INTERVAL '30 days'
+            GROUP BY DATE(created_at)
+            ORDER BY date ASC
+        """)).fetchall()
+
+        # Per-user per-agent breakdown
+        user_agent = conn.execute(text("""
+            SELECT u.first_name, u.last_name, a.agent, 
+                   SUM(a.cost_usd) as cost_usd,
+                   SUM(a.input_tokens) as input_tokens,
+                   SUM(a.output_tokens) as output_tokens
+            FROM api_usage a
+            JOIN users u ON u.id = a.user_id
+            GROUP BY u.first_name, u.last_name, a.agent
+            ORDER BY cost_usd DESC
+        """)).fetchall()
+
+    return {
+        "users": [dict(r._mapping) for r in users],
+        "by_agent": [dict(r._mapping) for r in by_agent],
+        "daily": [{"date": str(r.date), "cost_usd": float(r.cost_usd)} for r in daily],
+        "user_agent": [dict(r._mapping) for r in user_agent],
+    }
