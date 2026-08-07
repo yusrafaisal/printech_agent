@@ -3,7 +3,7 @@ import { useState, useRef, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { composeEmailDraft, extractEmails, isEmailDraft, parseAttachmentLabel, parseEmailDraft } from "./draft-utils";
+import { composeEmailDraft, composeBulkEmailDraft, extractEmails, isEmailDraft, isBulkEmailDraft, parseBulkEmailDraft, parseAttachmentLabel, parseEmailDraft } from "./draft-utils";
 
 const DEFAULT_LOCAL_API = "http://localhost:8000";
 
@@ -69,9 +69,10 @@ const normalizePdfLinks = (text: string, apiBase: string): string => {
     );
 };
 
-const EmailDraftCard: React.FC<{ content: string }> = ({ content }) => {
+const EmailDraftCard: React.FC<{ content: string; apiBase: string }> = ({ content, apiBase }) => {
   const parsed = parseEmailDraft(content);
   const attachment = parseAttachmentLabel(content);
+  const normalizedApiBase = apiBase.replace(/\/$/, "");
 
   return (
     <div>
@@ -108,7 +109,69 @@ const EmailDraftCard: React.FC<{ content: string }> = ({ content }) => {
         <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="shrink-0">
           <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
         </svg>
-        <span>{attachment && attachment.toLowerCase() !== "none" ? attachment : "No attachment"}</span>
+        {attachment && attachment.toLowerCase() !== "none" ? (
+          <a
+            href={`${normalizedApiBase}/documents/${attachment}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-blue-400 underline hover:text-blue-300 transition-colors"
+          >
+            {attachment}
+          </a>
+        ) : (
+          <span>No attachment</span>
+        )}
+      </div>
+    </div>
+  );
+};
+
+const BulkEmailDraftCard: React.FC<{ content: string; apiBase: string }> = ({ content, apiBase }) => {
+  const parsed = parseBulkEmailDraft(content);
+  const normalizedApiBase = apiBase.replace(/\/$/, "");
+  return (
+    <div>
+      <div className="flex items-center gap-2 pb-2 mb-3 border-b border-white/10">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-white/50 shrink-0">
+          <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z" />
+          <polyline points="22,6 12,13 2,6" />
+        </svg>
+        <span className="text-[10px] font-semibold uppercase tracking-widest text-white/50">
+          Bulk Email Draft — {parsed.total} recipient{parsed.total !== 1 ? "s" : ""}
+        </span>
+      </div>
+
+      <div className="mb-3 space-y-1">
+        {parsed.recipients.map((r, idx) => (
+          <div key={idx} className="flex items-center gap-2 text-xs">
+            <span className="text-white/35 shrink-0">•</span>
+            <span className="text-white/90 font-medium truncate">{r.name}</span>
+            <span className="text-white/40">→</span>
+            <span className="text-white/70 truncate">{r.email}</span>
+            {r.cc && (
+              <span className="text-white/45 truncate">
+                CC: {r.cc}
+              </span>
+            )}
+            <a
+              href={`${normalizedApiBase}/documents/${r.filename}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-blue-400 text-[10px] ml-auto shrink-0 truncate underline hover:text-blue-300 transition-colors"
+            >
+              {r.filename}
+            </a>
+          </div>
+        ))}
+      </div>
+
+      <div className="flex gap-3 text-xs mb-2">
+        <span className="text-white/35 w-14 shrink-0 font-medium">Subject</span>
+        <span className="text-white/90 font-medium">{parsed.subject || <span className="text-white/30 italic">none</span>}</span>
+      </div>
+
+      <div className="bg-white/3 rounded-lg p-3 overflow-x-auto">
+        <pre className="text-[11px] text-white/75 font-mono leading-relaxed whitespace-pre">{parsed.body}</pre>
       </div>
     </div>
   );
@@ -157,6 +220,14 @@ export default function Home() {
     subject: string;
     body: string;
     attachment: string;
+  } | null>(null);
+
+  const [bulkDraftEditor, setBulkDraftEditor] = useState<{
+    sessionId: string;
+    customers: { name: string; email: string; cc: string; filepath: string; filename: string }[];
+    subject: string;
+    body: string;
+    originalContent: string;
   } | null>(null);
 
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -297,6 +368,122 @@ export default function Home() {
     } finally {
       setDraftSendingId(null);
     }
+  }
+
+  async function sendBulkDraft(sessionId: string) {
+    if (draftSendLockRef.current === sessionId || finalizedDraftSessions.includes(sessionId)) return;
+    draftSendLockRef.current = sessionId;
+    setDraftSendingId(sessionId);
+    try {
+      const res = await fetch(`${API}/chat/${sessionId}/bulk-draft/send`, {
+        method: "POST",
+        headers: authHeaders(),
+      });
+      const data = await res.json();
+      if (data.status === "sent") {
+        setFinalizedDraftSessions((prev) => (prev.includes(sessionId) ? prev : [...prev, sessionId]));
+        alert(data.message);
+        await new Promise((r) => setTimeout(r, 500));
+        window.location.reload();
+      } else {
+        alert(`Failed: ${data.message}`);
+      }
+    } catch (err) {
+      alert(`Error: ${err}`);
+    } finally {
+      draftSendLockRef.current = null;
+      setDraftSendingId(null);
+    }
+  }
+
+  async function cancelBulkDraft(sessionId: string) {
+    if (finalizedDraftSessions.includes(sessionId)) return;
+    setDraftSendingId(sessionId);
+    try {
+      const res = await fetch(`${API}/chat/${sessionId}/bulk-draft/cancel`, {
+        method: "POST",
+        headers: authHeaders(),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setFinalizedDraftSessions((prev) => (prev.includes(sessionId) ? prev : [...prev, sessionId]));
+        alert("Bulk draft cancelled.");
+        window.location.reload();
+      }
+    } catch (err) {
+      alert(`Error: ${err}`);
+    } finally {
+      setDraftSendingId(null);
+    }
+  }
+
+  function editBulkDraft(sessionId: string, content: string) {
+    const parsed = parseBulkEmailDraft(content);
+    setBulkDraftEditor({
+      sessionId,
+      originalContent: content,
+      customers: parsed.recipients.map((recipient) => ({
+        name: recipient.name,
+        email: recipient.email,
+        cc: recipient.cc || "",
+        filepath: "",
+        filename: recipient.filename,
+      })),
+      subject: parsed.subject,
+      body: parsed.body,
+    });
+  }
+
+  async function saveBulkDraftEditor() {
+    if (!bulkDraftEditor) return;
+
+    const response = await fetch(`${API}/chat/${bulkDraftEditor.sessionId}/bulk-draft/update`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({
+        customers: bulkDraftEditor.customers.map((customer) => ({
+          name: customer.name,
+          email: customer.email,
+          cc: customer.cc,
+          filepath: customer.filepath,
+          filename: customer.filename,
+        })),
+        subject: bulkDraftEditor.subject,
+        body_template: bulkDraftEditor.body,
+      }),
+    });
+
+    if (!response.ok) {
+      alert("Failed to update bulk draft.");
+      return;
+    }
+
+    const updatedBulkDraft = composeBulkEmailDraft({
+      recipients: bulkDraftEditor.customers.map((customer) => ({
+        name: customer.name,
+        email: customer.email,
+        cc: customer.cc,
+        filename: customer.filename,
+      })),
+      subject: bulkDraftEditor.subject,
+      body: bulkDraftEditor.body,
+    });
+
+    setConversations((prev) =>
+      prev.map((conv) =>
+        conv.id === bulkDraftEditor.sessionId
+          ? {
+              ...conv,
+              messages: conv.messages.map((message) =>
+                message.content === bulkDraftEditor.originalContent ? { ...message, content: updatedBulkDraft } : message
+              ),
+            }
+          : conv
+      )
+    );
+
+    setBulkDraftEditor(null);
+    alert("Bulk draft updated. You can now send.");
   }
 
   function editDraft(sessionId: string, messageIndex: number, content: string) {
@@ -1284,128 +1471,168 @@ export default function Home() {
                       </>
                     )}
                   </div>
+                ) : msg.content && isBulkEmailDraft(msg.content) ? (
+                <div className="max-w-[92%] sm:max-w-3xl">
+                  <div className="rounded-2xl rounded-tl-sm px-3 sm:px-4 py-3 bg-white/5 border border-white/10 text-white/85">
+                    <BulkEmailDraftCard content={msg.content} apiBase={API} />
+                  </div>
+                  <div className="flex gap-2 mt-3 flex-wrap">
+                    <button
+                      onClick={() => sendBulkDraft(activeId!)}
+                      disabled={draftSendingId === activeId || isDraftFinalized(activeId!)}
+                      className="flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg transition-all border border-green-500/70 bg-black/40 text-white hover:bg-green-500/10 hover:border-green-400 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-black/40"
+                    >
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M16.6915026,12.4744748 L3.50612381,13.2599618 C3.19218622,13.2599618 3.03521743,13.4170592 3.03521743,13.5741566 L1.15159189,20.0151496 C0.8376543,20.8006365 0.99,21.89 1.77946707,22.52 C2.41,22.99 3.50612381,23.1 4.13399899,22.9429026 L21.714504,14.0454487 C22.6563168,13.5741566 23.1272231,12.6315722 22.9702544,11.6889879 L4.13399899,1.05753491 C3.34915502,0.9004375 2.40734225,1.00636533 1.77946707,1.4776575 C0.994623095,2.10604706 0.837654326,3.0486314 1.15159189,3.99701575 L3.03521743,10.4380088 C3.03521743,10.5951061 3.19218622,10.7522035 3.50612381,10.7522035 L16.6915026,11.5376904 C16.6915026,11.5376904 17.1624089,11.5376904 17.1624089,12.0089825 C17.1624089,12.4744748 16.6915026,12.4744748 16.6915026,12.4744748 Z" />
+                      </svg>
+                      Send All
+                    </button>
+                    <button
+                      onClick={() => editBulkDraft(activeId!, msg.content)}
+                      disabled={draftSendingId === activeId || isDraftFinalized(activeId!)}
+                      className="flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg transition-all border border-blue-500/70 bg-black/40 text-white hover:bg-blue-500/10 hover:border-blue-400 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-black/40"
+                    >
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+                        <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+                      </svg>
+                      Edit
+                    </button>
+                    <button
+                      onClick={() => cancelBulkDraft(activeId!)}
+                      disabled={draftSendingId === activeId || isDraftFinalized(activeId!)}
+                      className="flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg transition-all border border-red-500/70 bg-black/40 text-white hover:bg-red-500/10 hover:border-red-400 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-black/40"
+                    >
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <line x1="18" y1="6" x2="6" y2="18" />
+                        <line x1="6" y1="6" x2="18" y2="18" />
+                      </svg>
+                      Cancel
+                    </button>
+                  </div>
+                </div>
                 ) : msg.content && isEmailDraft(msg.content) ? (
-                  <div className="max-w-[92%] sm:max-w-3xl">
-                    <div className="rounded-2xl rounded-tl-sm px-3 sm:px-4 py-3 bg-white/5 border border-white/10 text-white/85">
-                      <EmailDraftCard content={msg.content} />
-                    </div>
-                    <div className="flex gap-2 mt-3 flex-wrap">
-                      <button
-                        onClick={() => sendDraft(activeId!, msg.content)}
-                        disabled={draftSendingId === activeId || isDraftFinalized(activeId!)}
-                        className="flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg transition-all border border-green-500/70 bg-black/40 text-white hover:bg-green-500/10 hover:border-green-400 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-black/40"
-                      >
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
-                          <path d="M16.6915026,12.4744748 L3.50612381,13.2599618 C3.19218622,13.2599618 3.03521743,13.4170592 3.03521743,13.5741566 L1.15159189,20.0151496 C0.8376543,20.8006365 0.99,21.89 1.77946707,22.52 C2.41,22.99 3.50612381,23.1 4.13399899,22.9429026 L21.714504,14.0454487 C22.6563168,13.5741566 23.1272231,12.6315722 22.9702544,11.6889879 L4.13399899,1.05753491 C3.34915502,0.9004375 2.40734225,1.00636533 1.77946707,1.4776575 C0.994623095,2.10604706 0.837654326,3.0486314 1.15159189,3.99701575 L3.03521743,10.4380088 C3.03521743,10.5951061 3.19218622,10.7522035 3.50612381,10.7522035 L16.6915026,11.5376904 C16.6915026,11.5376904 17.1624089,11.5376904 17.1624089,12.0089825 C17.1624089,12.4744748 16.6915026,12.4744748 16.6915026,12.4744748 Z" />
-                        </svg>
-                        Send
-                      </button>
-                      <button
-                        onClick={() => editDraft(activeId!, i, msg.content)}
-                        disabled={draftSendingId === activeId || isDraftFinalized(activeId!)}
-                        className="flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg transition-all border border-blue-500/70 bg-black/40 text-white hover:bg-blue-500/10 hover:border-blue-400 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-black/40"
-                      >
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                          <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
-                          <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
-                        </svg>
-                        Edit
-                      </button>
-                      <button
-                        onClick={() => cancelDraft(activeId!)}
-                        disabled={draftSendingId === activeId || isDraftFinalized(activeId!)}
-                        className="flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg transition-all border border-red-500/70 bg-black/40 text-white hover:bg-red-500/10 hover:border-red-400 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-black/40"
-                      >
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                          <line x1="18" y1="6" x2="6" y2="18" />
-                          <line x1="6" y1="6" x2="18" y2="18" />
-                        </svg>
-                        Cancel
-                      </button>
-                    </div>
+                <div className="max-w-[92%] sm:max-w-3xl">
+                  <div className="rounded-2xl rounded-tl-sm px-3 sm:px-4 py-3 bg-white/5 border border-white/10 text-white/85">
+                    <EmailDraftCard content={msg.content} apiBase={API} />
                   </div>
+                  <div className="flex gap-2 mt-3 flex-wrap">
+                    <button
+                      onClick={() => sendDraft(activeId!, msg.content)}
+                      disabled={draftSendingId === activeId || isDraftFinalized(activeId!)}
+                      className="flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg transition-all border border-green-500/70 bg-black/40 text-white hover:bg-green-500/10 hover:border-green-400 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-black/40"
+                    >
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M16.6915026,12.4744748 L3.50612381,13.2599618 C3.19218622,13.2599618 3.03521743,13.4170592 3.03521743,13.5741566 L1.15159189,20.0151496 C0.8376543,20.8006365 0.99,21.89 1.77946707,22.52 C2.41,22.99 3.50612381,23.1 4.13399899,22.9429026 L21.714504,14.0454487 C22.6563168,13.5741566 23.1272231,12.6315722 22.9702544,11.6889879 L4.13399899,1.05753491 C3.34915502,0.9004375 2.40734225,1.00636533 1.77946707,1.4776575 C0.994623095,2.10604706 0.837654326,3.0486314 1.15159189,3.99701575 L3.03521743,10.4380088 C3.03521743,10.5951061 3.19218622,10.7522035 3.50612381,10.7522035 L16.6915026,11.5376904 C16.6915026,11.5376904 17.1624089,11.5376904 17.1624089,12.0089825 C17.1624089,12.4744748 16.6915026,12.4744748 16.6915026,12.4744748 Z" />
+                      </svg>
+                      Send
+                    </button>
+                    <button
+                      onClick={() => editDraft(activeId!, i, msg.content)}
+                      disabled={draftSendingId === activeId || isDraftFinalized(activeId!)}
+                      className="flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg transition-all border border-blue-500/70 bg-black/40 text-white hover:bg-blue-500/10 hover:border-blue-400 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-black/40"
+                    >
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+                        <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+                      </svg>
+                      Edit
+                    </button>
+                    <button
+                      onClick={() => cancelDraft(activeId!)}
+                      disabled={draftSendingId === activeId || isDraftFinalized(activeId!)}
+                      className="flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg transition-all border border-red-500/70 bg-black/40 text-white hover:bg-red-500/10 hover:border-red-400 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-black/40"
+                    >
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <line x1="18" y1="6" x2="6" y2="18" />
+                        <line x1="6" y1="6" x2="18" y2="18" />
+                      </svg>
+                      Cancel
+                    </button>
+                  </div>
+                </div>
                 ) : msg.content ? (
-                  <div className="max-w-[92%] sm:max-w-3xl">
-                    <div className="rounded-2xl rounded-tl-sm px-3 sm:px-4 py-2 sm:py-3 text-xs sm:text-sm bg-white/5 border border-white/10 text-white/85">
-                      <ReactMarkdown
-                        remarkPlugins={[remarkGfm]}
-                        components={{
-                          table: ({ children }) => (
-                            <div className="overflow-x-auto my-2 sm:my-3 rounded-lg border border-white/10 -mx-1">
-                              <table className="w-full border-collapse" style={{ fontSize: "inherit" }}>{children}</table>
-                            </div>
+                <div className="max-w-[92%] sm:max-w-3xl">
+                  <div className="rounded-2xl rounded-tl-sm px-3 sm:px-4 py-2 sm:py-3 text-xs sm:text-sm bg-white/5 border border-white/10 text-white/85">
+                    <ReactMarkdown
+                      remarkPlugins={[remarkGfm]}
+                      components={{
+                        table: ({ children }) => (
+                          <div className="overflow-x-auto my-2 sm:my-3 rounded-lg border border-white/10 -mx-1">
+                            <table className="w-full border-collapse" style={{ fontSize: "inherit" }}>{children}</table>
+                          </div>
+                        ),
+                        thead: ({ children }) => <thead className="bg-white/5 border-b border-white/15">{children}</thead>,
+                        tbody: ({ children }) => <tbody className="divide-y divide-white/8">{children}</tbody>,
+                        tr: ({ children }) => <tr className="hover:bg-white/5 transition-colors">{children}</tr>,
+                        th: ({ children }) => (
+                          <th className="text-left px-2 sm:px-4 py-1.5 sm:py-2.5 font-semibold text-white uppercase tracking-wide whitespace-nowrap" style={{ fontSize: "0.65rem" }}>
+                            {children}
+                          </th>
+                        ),
+                        td: ({ children }) => (
+                          <td className="px-2 sm:px-4 py-1.5 sm:py-2.5 text-white/70 whitespace-nowrap" style={{ fontSize: "0.7rem" }}>
+                            {children}
+                          </td>
+                        ),
+                        strong: ({ children }) => <strong className="font-semibold text-white">{children}</strong>,
+                        h1: ({ children }) => <h1 className="text-sm sm:text-base font-bold text-white mt-3 sm:mt-4 mb-1.5 sm:mb-2">{children}</h1>,
+                        h2: ({ children }) => <h2 className="text-xs sm:text-sm font-bold text-white mt-2 sm:mt-3 mb-1 sm:mb-1.5">{children}</h2>,
+                        h3: ({ children }) => <h3 className="text-xs sm:text-sm font-semibold text-white/90 mt-2 mb-1">{children}</h3>,
+                        ul: ({ children }) => <ul className="list-disc list-inside space-y-1 my-1.5 sm:my-2 text-white/75">{children}</ul>,
+                        ol: ({ children }) => <ol className="list-decimal list-inside space-y-1 my-1.5 sm:my-2 text-white/75">{children}</ol>,
+                        li: ({ children }) => <li className="leading-relaxed">{children}</li>,
+                        code: ({ inline, children }: { inline?: boolean; children?: React.ReactNode }) =>
+                          inline ? (
+                            <code className="bg-white/10 rounded px-1 py-0.5 font-mono text-white/90" style={{ fontSize: "0.7rem" }}>{children}</code>
+                          ) : (
+                            <pre className="bg-white/5 border border-white/10 rounded-lg p-2 sm:p-3 my-2 overflow-x-auto">
+                              <code className="font-mono text-white/80" style={{ fontSize: "0.65rem" }}>{children}</code>
+                            </pre>
                           ),
-                          thead: ({ children }) => <thead className="bg-white/5 border-b border-white/15">{children}</thead>,
-                          tbody: ({ children }) => <tbody className="divide-y divide-white/8">{children}</tbody>,
-                          tr: ({ children }) => <tr className="hover:bg-white/5 transition-colors">{children}</tr>,
-                          th: ({ children }) => (
-                            <th className="text-left px-2 sm:px-4 py-1.5 sm:py-2.5 font-semibold text-white uppercase tracking-wide whitespace-nowrap" style={{ fontSize: "0.65rem" }}>
-                              {children}
-                            </th>
-                          ),
-                          td: ({ children }) => (
-                            <td className="px-2 sm:px-4 py-1.5 sm:py-2.5 text-white/70 whitespace-nowrap" style={{ fontSize: "0.7rem" }}>
-                              {children}
-                            </td>
-                          ),
-                          strong: ({ children }) => <strong className="font-semibold text-white">{children}</strong>,
-                          h1: ({ children }) => <h1 className="text-sm sm:text-base font-bold text-white mt-3 sm:mt-4 mb-1.5 sm:mb-2">{children}</h1>,
-                          h2: ({ children }) => <h2 className="text-xs sm:text-sm font-bold text-white mt-2 sm:mt-3 mb-1 sm:mb-1.5">{children}</h2>,
-                          h3: ({ children }) => <h3 className="text-xs sm:text-sm font-semibold text-white/90 mt-2 mb-1">{children}</h3>,
-                          ul: ({ children }) => <ul className="list-disc list-inside space-y-1 my-1.5 sm:my-2 text-white/75">{children}</ul>,
-                          ol: ({ children }) => <ol className="list-decimal list-inside space-y-1 my-1.5 sm:my-2 text-white/75">{children}</ol>,
-                          li: ({ children }) => <li className="leading-relaxed">{children}</li>,
-                          code: ({ inline, children }: { inline?: boolean; children?: React.ReactNode }) =>
-                            inline ? (
-                              <code className="bg-white/10 rounded px-1 py-0.5 font-mono text-white/90" style={{ fontSize: "0.7rem" }}>{children}</code>
-                            ) : (
-                              <pre className="bg-white/5 border border-white/10 rounded-lg p-2 sm:p-3 my-2 overflow-x-auto">
-                                <code className="font-mono text-white/80" style={{ fontSize: "0.65rem" }}>{children}</code>
-                              </pre>
-                            ),
-                          a: ({ href, children }) => (
-                            <a
-                              href={href}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="font-semibold underline underline-offset-2 text-blue-400 hover:text-blue-300 transition-colors"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                if (href) {
-                                  e.preventDefault();
-                                  window.open(href, '_blank', 'noopener,noreferrer');
-                                }
-                              }}
-                            >
-                              {children}
-                            </a>
-                          ),
-                          p: ({ children }) => <div className="leading-relaxed mb-1.5 sm:mb-2 last:mb-0">{children}</div>,
-                          hr: () => <hr className="border-white/10 my-2 sm:my-3" />,
-                          blockquote: ({ children }) => (
-                            <blockquote className="border-l-2 border-white/30 pl-3 my-2 text-white/50 italic">{children}</blockquote>
-                          ),
-                        }}
-                      >
-                        {normalizePdfLinks(msg.content, API)}
-                      </ReactMarkdown>
-                    </div>
-
-                    {/* ── NEW: Retry button — only on last assistant message when not loading ── */}
-                    {!loading && i === activeConv.messages.length - 1 && msg.role === "assistant" && (
-                      <button
-                        onClick={retryLastResponse}
-                        className="mt-1.5 flex items-center gap-1 text-xs text-white/70 hover:text-white transition-colors px-1"
-                        title="Retry response"
-                      >
-                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                          <polyline points="1 4 1 10 7 10" />
-                          <path d="M3.51 15a9 9 0 1 0 .49-4" />
-                        </svg>
-                        Retry
-                      </button>
-                    )}
+                        a: ({ href, children }) => (
+                          <a
+                            href={href}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-semibold underline underline-offset-2 text-blue-400 hover:text-blue-300 transition-colors"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (href) {
+                                e.preventDefault();
+                                window.open(href, '_blank', 'noopener,noreferrer');
+                              }
+                            }}
+                          >
+                            {children}
+                          </a>
+                        ),
+                        p: ({ children }) => <div className="leading-relaxed mb-1.5 sm:mb-2 last:mb-0">{children}</div>,
+                        hr: () => <hr className="border-white/10 my-2 sm:my-3" />,
+                        blockquote: ({ children }) => (
+                          <blockquote className="border-l-2 border-white/30 pl-3 my-2 text-white/50 italic">{children}</blockquote>
+                        ),
+                      }}
+                    >
+                      {normalizePdfLinks(msg.content, API)}
+                    </ReactMarkdown>
                   </div>
+
+                  {/* ── NEW: Retry button — only on last assistant message when not loading ── */}
+                  {!loading && i === activeConv.messages.length - 1 && msg.role === "assistant" && (
+                    <button
+                      onClick={retryLastResponse}
+                      className="mt-1.5 flex items-center gap-1 text-xs text-white/70 hover:text-white transition-colors px-1"
+                      title="Retry response"
+                    >
+                      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <polyline points="1 4 1 10 7 10" />
+                        <path d="M3.51 15a9 9 0 1 0 .49-4" />
+                      </svg>
+                      Retry
+                    </button>
+                  )}
+                </div>
                 ) : null}
 
                 {msg.role === "user" && editingMsgIdx !== i && (
@@ -1512,6 +1739,93 @@ export default function Home() {
           </div>
         )}
 
+        {bulkDraftEditor && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-4">
+            <div className="w-full max-w-4xl rounded-2xl border border-white/10 bg-[#0d0d0d] p-4 sm:p-5 shadow-2xl">
+              <div className="flex items-center justify-between gap-3 mb-4">
+                <div>
+                  <h3 className="text-base font-semibold">Edit Bulk Email Draft</h3>
+                  <p className="text-xs text-white/45 mt-1">Edit email and CC per recipient. Subject and body apply to all.</p>
+                </div>
+                <button onClick={() => setBulkDraftEditor(null)} className="text-white/45 hover:text-white transition-colors">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M18 6L6 18M6 6l12 12" />
+                  </svg>
+                </button>
+              </div>
+
+              <div className="space-y-4 max-h-[70vh] overflow-y-auto pr-1">
+                <div>
+                  <span className="block text-xs uppercase tracking-wide text-white/45 mb-2">Recipients</span>
+                  <div className="space-y-2">
+                    {bulkDraftEditor.customers.map((customer, idx) => (
+                      <div key={idx} className="grid grid-cols-[1fr_1fr_1fr] gap-2 items-center">
+                        <span className="text-xs text-white/70 truncate">{customer.name}</span>
+                        <input
+                          value={customer.email}
+                          onChange={(e) => {
+                            const updated = [...bulkDraftEditor.customers];
+                            updated[idx] = { ...updated[idx], email: e.target.value };
+                            setBulkDraftEditor({ ...bulkDraftEditor, customers: updated });
+                          }}
+                          placeholder="Email"
+                          className="rounded-lg border border-white/10 bg-black/40 px-2 py-1.5 text-xs outline-none focus:border-white/30"
+                        />
+                        <input
+                          value={customer.cc}
+                          onChange={(e) => {
+                            const updated = [...bulkDraftEditor.customers];
+                            updated[idx] = { ...updated[idx], cc: e.target.value };
+                            setBulkDraftEditor({ ...bulkDraftEditor, customers: updated });
+                          }}
+                          placeholder="CC (optional)"
+                          className="rounded-lg border border-white/10 bg-black/40 px-2 py-1.5 text-xs outline-none focus:border-white/30"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <label className="block">
+                  <span className="block text-xs uppercase tracking-wide text-white/45 mb-1">Subject</span>
+                  <input
+                    value={bulkDraftEditor.subject}
+                    onChange={(e) => setBulkDraftEditor({ ...bulkDraftEditor, subject: e.target.value })}
+                    className="w-full rounded-lg border border-white/10 bg-black/40 px-3 py-2 text-sm outline-none focus:border-white/30"
+                  />
+                </label>
+
+                <label className="block">
+                  <span className="block text-xs uppercase tracking-wide text-white/45 mb-1">
+                    Body <span className="text-white/25 normal-case">(use {"{customer_name}"} for personalisation)</span>
+                  </span>
+                  <textarea
+                    value={bulkDraftEditor.body}
+                    onChange={(e) => setBulkDraftEditor({ ...bulkDraftEditor, body: e.target.value })}
+                    rows={8}
+                    className="w-full rounded-lg border border-white/10 bg-black/40 px-3 py-2 text-sm outline-none focus:border-white/30 resize-y font-mono"
+                  />
+                </label>
+              </div>
+
+              <div className="mt-4 flex justify-end gap-2">
+                <button
+                  onClick={() => setBulkDraftEditor(null)}
+                  className="rounded-lg border border-white/10 px-3 py-2 text-sm text-white/70 hover:text-white hover:border-white/25"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={saveBulkDraftEditor}
+                  className="rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm font-medium text-white hover:bg-white/10"
+                >
+                  Save Draft
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {activeConv && activeConv.user_message_count >= MAX_MESSAGES - 5 && activeConv.user_message_count < MAX_MESSAGES && (
           <div className="px-4 py-2 bg-amber-500/10 border-t border-amber-500/20">
             <p className="text-xs text-amber-400 text-center">
@@ -1597,7 +1911,7 @@ export default function Home() {
                 rows={1}
                 disabled={(activeConv?.user_message_count ?? 0) >= MAX_MESSAGES}
                 className="flex-1 bg-transparent text-xs sm:text-sm text-white placeholder-white/40 resize-none outline-none max-h-32 leading-6 self-center disabled:opacity-30"
-                style={{ fieldSizing: "content" } as React.CSSProperties}
+                style={({ fieldSizing: "content" } as React.CSSProperties)}
               />
               <button
                 onClick={toggleVoice}

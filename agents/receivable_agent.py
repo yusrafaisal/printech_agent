@@ -8,9 +8,9 @@ from langchain.tools import tool
 from langgraph.prebuilt import create_react_agent
 
 from config import AZURE_ENDPOINT, AZURE_API_KEY, AZURE_API_VERSION, AZURE_DEPLOYMENT
-from tools.sql import execute_sql, fuzzy_name_search_receivables, RECEIVABLES_SCHEMA, get_salesman_email
+from tools.sql import execute_sql, fuzzy_name_search_receivables, RECEIVABLES_SCHEMA, get_salesman_email, get_customers_under_salesman, get_salesman_detailed_aging
 from tools.pdf import generate_receivables_pdf, generate_generic_pdf
-from tools.email import save_draft, format_draft_display
+from tools.email import save_draft, format_draft_display, save_bulk_draft, format_bulk_draft_display
 
 llm = AzureChatOpenAI(
     azure_endpoint=AZURE_ENDPOINT,
@@ -35,6 +35,9 @@ TOOLS AVAILABLE:
 4. generate_full_report — generate complete PDF report without loading data in chat
 5. draft_email — draft email for user confirmation (never sends automatically)
 6. lookup_salesman_email — find a salesman's email by name
+7. generate_bulk_pdfs — generate one PDF per customer for a salesman
+8. bulk_email_customers — draft bulk emails for the generated PDFs
+9. update_bulk_pdf_entry — update one customer PDF in the active bulk session
 
 INTENT CLASSIFICATION:
 Before doing anything, classify the user's request into one of these intents:
@@ -76,6 +79,28 @@ F) CUSTOM / AD-HOC QUERY
              "how much does customer X owe in total", "top 10 customers by balance"
    → Use query_receivables with appropriate SQL.
 
+G) BULK PDF GENERATION (all customers of a salesman, separate PDFs)
+   User wants individual PDFs per customer under a salesman.
+   Examples: "generate separate PDFs for all customers of salesman ahsan",
+             "make individual PDFs for each customer under tariq"
+   → Call generate_bulk_pdfs(salesman_name='<n>').
+   → Do NOT use generate_full_report or query_receivables for this.
+
+H) BULK EMAIL TO ALL CUSTOMERS OF A SALESMAN
+   User wants to email all customers their individual aging PDFs.
+   Examples: "email all customers of salesman X their aging",
+             "send each customer their PDF — here are the emails: ..."
+   → If generate_bulk_pdfs wasn't already called this session, call it first.
+   → Parse the customer→email mapping from the user's message.
+   → Call bulk_email_customers with the JSON map, subject, and body_template.
+    → Use {{customer_name}} in body_template for personalisation.
+   → Never send automatically — the draft must be confirmed via the Send button.
+   → After draft is shown, tell the user to click Send to dispatch all emails.
+    CRITICAL: If user says "email these PDFs to X@email.com" after generate_bulk_pdfs was called,
+    ALWAYS use bulk_email_customers — never draft_email. Map ALL customers to the same email address.
+    Build the customer_emails_map JSON with every customer name from the bulk session pointing to
+    that single email. Never use draft_email for bulk PDF sending.
+
 If you are unsure between B and A (name could be customer or salesman), call fuzzy_search
 with the name — it returns both customer and salesman matches. Present both to the user
 and confirm before proceeding.
@@ -113,6 +138,12 @@ EMAIL RULES:
 - NEVER call draft_email unless user explicitly asks to email something.
 - NEVER send automatically — only draft. User confirms via Send button.
 - Set attach_pdf=True only if generate_pdf or generate_full_report was already called.
+- For bulk emails, use bulk_email_customers tool, NOT draft_email.
+- bulk_email_customers requires generate_bulk_pdfs to have been called first in the same session.
+- Always include {{customer_name}} in the body_template so each email is personalised.
+- After regenerating a PDF for a customer that was part of a bulk generate_bulk_pdfs call,
+  ALWAYS call update_bulk_pdf_entry to update the session store before bulk_email_customers.
+- If user asks to "send all PDFs" after a regeneration, use bulk_email_customers NOT draft_email.
 
 SALESMAN EMAIL RULES:
 - If user wants to email a salesman by name, ALWAYS call lookup_salesman_email first to get their email.
@@ -257,6 +288,8 @@ def build_tools(session_key: str):
 
             import tools.email as _email_mod
             _email_mod._last_pdf[session_key] = {"filepath": filepath, "filename": filename}
+            if actual_name:
+                _email_mod.update_bulk_pdf_entry(session_key, actual_name, filepath, filename)
             return f"PDF generated successfully. [Download PDF]({url})"
         except Exception as e:
             return f"PDF generation failed: {str(e)}"
@@ -401,7 +434,142 @@ def build_tools(session_key: str):
             lines.append(f"- {r['salesman_name']}: {r['email']}")
         return "\n".join(lines)
 
-    return [query_receivables, fuzzy_search, generate_pdf, generate_full_report, draft_email, lookup_salesman_email]
+    @tool
+    def generate_bulk_pdfs(salesman_name: str) -> str:
+        """
+        Generate one separate PDF per customer under a given salesman.
+        Use when user asks for 'separate PDFs for all customers of salesman X'.
+        Returns download links for all generated PDFs and stores them for bulk email.
+        """
+        import json
+        from tools.sql import get_customers_under_salesman, get_salesman_detailed_aging
+        import tools.email as _email_mod
+
+        customers = get_customers_under_salesman(salesman_name)
+        if not customers:
+            return f"No customers found under salesman '{salesman_name}'. Try fuzzy_search."
+
+        links = []
+        bulk_pdfs = []  # store for later bulk_email_customers call
+        failed = []
+
+        for cname in customers:
+            try:
+                rows = execute_sql(
+                    """
+                    SELECT * FROM aging_receivables
+                    WHERE REGEXP_REPLACE(customer_name, '\\s+', ' ', 'g') ILIKE :name
+                      AND row_type NOT IN ('salesman_total', 'grand_total')
+                    ORDER BY id ASC
+                    """,
+                    {"name": f"%{cname}%"}
+                )
+                if not rows:
+                    failed.append(cname)
+                    continue
+                filepath, filename, url = generate_receivables_pdf(rows=rows, entity_name=cname)
+                links.append(f"• {cname}: [Download PDF]({url})")
+                bulk_pdfs.append({"name": cname, "filepath": filepath, "filename": filename})
+            except Exception as e:
+                failed.append(f"{cname} (error: {str(e)})")
+
+        # Store bulk PDF metadata on session for bulk_email_customers to use
+        _email_mod._last_bulk_pdfs = getattr(_email_mod, "_last_bulk_pdfs", {})
+        _email_mod._last_bulk_pdfs[session_key] = bulk_pdfs
+
+        result_lines = [f"Generated {len(bulk_pdfs)} PDF(s) for customers under **{salesman_name}**:\n"]
+        result_lines += links
+        result_lines.append(f"\nBULK_SESSION_CUSTOMERS: {json.dumps([p['name'] for p in bulk_pdfs])}")
+        if failed:
+            result_lines.append(f"\nFailed: {', '.join(failed)}")
+        return "\n".join(result_lines)
+
+
+    @tool
+    def bulk_email_customers(
+        customer_emails_map: str,
+        subject: str,
+        body_template: str,
+    ) -> str:
+        """
+        Draft bulk emails to all customers with their individual PDFs.
+        Must call generate_bulk_pdfs first.
+        Args:
+            customer_emails_map: JSON string mapping customer name → email.
+                                e.g. '{"ACME LTD": "acme@x.com", "BETA CO": "beta@y.com"}'
+                                Names must loosely match those returned by generate_bulk_pdfs.
+            subject: email subject (same for all)
+            body_template: email body. Use {customer_name} as placeholder for personalisation.
+        """
+        import json
+        import tools.email as _email_mod
+
+        bulk_pdfs = getattr(_email_mod, "_last_bulk_pdfs", {}).get(session_key)
+        if not bulk_pdfs:
+            return "No bulk PDFs found for this session. Call generate_bulk_pdfs first."
+
+        try:
+            email_map = json.loads(customer_emails_map)
+        except Exception:
+            return "Invalid customer_emails_map JSON. Provide a valid JSON object."
+
+        # Normalize keys for matching
+        def _norm(s): return s.upper().strip()
+        norm_map = {_norm(k): v for k, v in email_map.items()}
+
+        customers = []
+        unmatched = []
+        for pdf in bulk_pdfs:
+            email = norm_map.get(_norm(pdf["name"]))
+            if not email:
+                # Try partial match
+                for k, v in norm_map.items():
+                    if k in _norm(pdf["name"]) or _norm(pdf["name"]) in k:
+                        email = v
+                        break
+            if email:
+                customers.append({
+                    "name": pdf["name"],
+                    "email": email,
+                    "filepath": pdf["filepath"],
+                    "filename": pdf["filename"],
+                })
+            else:
+                unmatched.append(pdf["name"])
+
+        if not customers:
+            return "Could not match any customer names to provided emails."
+
+        save_bulk_draft(
+            session_key=session_key,
+            customers=customers,
+            subject=subject,
+            body_template=body_template,
+        )
+
+        result = format_bulk_draft_display(session_key)
+        if unmatched:
+            result += f"\n\n⚠️ No email provided for: {', '.join(unmatched)} — they will be skipped."
+        return result
+
+    @tool
+    def update_bulk_pdf_entry(customer_name: str, filepath: str, filename: str) -> str:
+        """
+        After regenerating a single customer PDF, call this to update the bulk session store
+        so bulk_email_customers uses the new PDF.
+        Args:
+            customer_name: the customer whose PDF was regenerated
+            filepath: new absolute filepath
+            filename: new filename
+        """
+        import tools.email as _email_mod
+
+        updated = _email_mod.update_bulk_pdf_entry(session_key, customer_name, filepath, filename)
+        if updated:
+            return f"Updated bulk store: {customer_name} → {filename}"
+        return f"Customer '{customer_name}' not found in bulk session."
+
+    return [query_receivables, fuzzy_search, generate_pdf, generate_full_report, draft_email, lookup_salesman_email, generate_bulk_pdfs, bulk_email_customers, update_bulk_pdf_entry]
 
 
 def build_agent(session_key: str):

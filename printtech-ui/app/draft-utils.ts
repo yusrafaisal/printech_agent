@@ -50,7 +50,7 @@ export const parseEmailDraft = (content: string) => {
 };
 
 export const parseAttachmentLabel = (content: string): string => {
-  return extractField(content, "Attachment");
+  return extractField(content, "Attachment").replace(/\s*---\s*$/, "").trim();
 };
 
 export const composeEmailDraft = (draft: {
@@ -69,4 +69,61 @@ Body:
 ${draft.body}
 Attachment: ${draft.attachment || "None"}
 ---`;
+};
+
+export const isBulkEmailDraft = (content: string): boolean => {
+  return content.includes("[Bulk Email Draft]");
+};
+
+export const parseBulkEmailDraft = (content: string): {
+  recipients: { name: string; email: string; cc: string; filename: string }[];
+  subject: string;
+  body: string;
+  total: number;
+} => {
+  const lines = content.split("\n");
+  const recipients: { name: string; email: string; cc: string; filename: string }[] = [];
+  let subject = "";
+  let body = "";
+
+  for (const line of lines) {
+    // • CustomerName → email@x.com | CC: cc@x.com | PDF: filename.pdf
+    if (line.startsWith("•")) {
+      const match = line.match(/•\s*(.+?)\s*→\s*([\w.+-]+@[\w.-]+\.\w+)(?:\s*\|\s*CC:\s*(.+?))?(?:\s*\|\s*PDF:\s*(.+))?$/);
+      if (match) {
+        recipients.push({
+          name: match[1].trim(),
+          email: match[2].trim(),
+          cc: (match[3] || "").trim(),
+          filename: (match[4] || "").trim(),
+        });
+      }
+    } else if (line.toLowerCase().startsWith("subject:")) {
+      subject = line.slice("subject:".length).trim();
+    }
+  }
+
+  // Extract body (everything after "Body (same for all):\n" until "---")
+  const bodyMatch = content.match(/Body \(same for all\):\n([\s\S]*?)(?:\n---|\nTotal recipients)/);
+  if (bodyMatch) body = bodyMatch[1].trim();
+
+  return { recipients, subject, body, total: recipients.length };
+};
+
+export const composeBulkEmailDraft = (draft: {
+  recipients: { name: string; email: string; cc: string; filename: string }[];
+  subject: string;
+  body: string;
+}) => {
+  const lines = ["---", "[Bulk Email Draft]"];
+  for (const recipient of draft.recipients) {
+    let line = `• ${recipient.name} → ${recipient.email}`;
+    if (recipient.cc) {
+      line += ` | CC: ${recipient.cc}`;
+    }
+    line += ` | PDF: ${recipient.filename || "None"}`;
+    lines.push(line);
+  }
+  lines.push(``, `Subject: ${draft.subject}`, `Body (same for all):`, draft.body, `Total recipients: ${draft.recipients.length}`, "---");
+  return lines.join("\n");
 };

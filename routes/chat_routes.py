@@ -15,7 +15,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from auth import get_current_user
 from database import get_engine
 from config import MAX_CONVERSATIONS, MAX_MESSAGES_PER_CONVERSATION
-from tools.email import send_email, cancel_email, get_draft, capture_draft_from_llm_output
+from tools.email import send_email, cancel_email, get_draft, capture_draft_from_llm_output, send_bulk_email, get_bulk_draft, format_bulk_draft_display
 from agents.stock_p1_agent import run_agent_stream as run_stock_p1_stream
 from agents.stock_p3_agent import run_agent_stream as run_stock_p3_stream
 from agents.sale_order_p1_agent import run_agent_stream as run_sale_order_p1_stream
@@ -55,6 +55,12 @@ class UpdateDraftRequest(BaseModel):
     subject: str
     body: str
     filename: str | None = None
+
+
+class UpdateBulkDraftRequest(BaseModel):
+    customers: list[dict]
+    subject: str
+    body_template: str
 
 
 # ── Helpers ──
@@ -246,6 +252,12 @@ async def chat_stream(req: ChatRequest, current_user: dict = Depends(get_current
             full_answer += draft_block
             yield f"data: {json.dumps({'chunk': draft_block})}\n\n"
 
+        # Capture bulk draft if agent produced one
+        if get_bulk_draft(session_key):
+            bulk_block = "\n\n" + format_bulk_draft_display(session_key)
+            full_answer += bulk_block
+            yield f"data: {json.dumps({'chunk': bulk_block})}\n\n"
+
         yield f"data: {json.dumps({'done': True})}\n\n"
 
         # Update history
@@ -268,6 +280,38 @@ async def send_draft(session_id: str, current_user: dict = Depends(get_current_u
     result = send_email(session_key)
     return result
 
+@router.post("/chat/{session_id}/bulk-draft/send")
+async def send_bulk_draft(session_id: str, current_user: dict = Depends(get_current_user)):
+    session_key = _session_key(current_user["user_id"], session_id)
+    result = send_bulk_email(session_key)
+    if result.get("success"):
+        sent = result.get("sent", [])
+        failed = result.get("failed", [])
+        msg = f"Sent to {len(sent)} customer(s)."
+        if failed:
+            msg += f" Failed: {', '.join(f['name'] for f in failed)}"
+        return {"status": "sent", "message": msg}
+    return {"status": "error", "message": result.get("message")}
+
+
+@router.post("/chat/{session_id}/bulk-draft/update")
+async def update_bulk_draft(session_id: str, req: UpdateBulkDraftRequest, current_user: dict = Depends(get_current_user)):
+    from tools.email import save_bulk_draft
+    session_key = _session_key(current_user["user_id"], session_id)
+    save_bulk_draft(
+        session_key=session_key,
+        customers=req.customers,
+        subject=req.subject,
+        body_template=req.body_template,
+    )
+    return {"success": True}
+
+@router.post("/chat/{session_id}/bulk-draft/cancel")
+async def cancel_bulk_draft(session_id: str, current_user: dict = Depends(get_current_user)):
+    session_key = _session_key(current_user["user_id"], session_id)
+    from tools.email import clear_bulk_draft
+    clear_bulk_draft(session_key)
+    return {"success": True, "message": "Bulk email cancelled."}
 
 @router.post("/chat/{session_id}/draft/cancel")
 async def cancel_draft(session_id: str, current_user: dict = Depends(get_current_user)):

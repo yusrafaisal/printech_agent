@@ -17,6 +17,7 @@ from config import EMAIL_ADDRESS, EMAIL_PASSWORD, EMAIL_SMTP_HOST, EMAIL_SMTP_PO
 # In-memory stores
 _pending: dict = {}      # session_key -> pending email draft
 _last_pdf: dict = {}     # session_key -> {filepath, filename} of last generated PDF
+_last_bulk_pdfs: dict = {}  # session_key -> list of per-customer PDF metadata
 
 _EMAIL_RE = re.compile(r'[\w.+-]+@[\w.-]+\.\w+')
 
@@ -89,6 +90,121 @@ def save_draft(session_key: str, to_emails: list, cc_emails: list,
         "filename": filename,
     }
 
+# In-memory bulk draft store: session_key -> list of per-customer draft dicts
+_bulk_pending: dict = {}   # session_key -> {"customers": [...], "subject_template": str, "body_template": str}
+
+
+def save_bulk_draft(session_key: str, customers: list[dict], subject: str, body_template: str):
+    """
+    Store a bulk email draft.
+    customers: list of {"name": str, "email": str, "filepath": str, "filename": str}
+    """
+    existing = _bulk_pending.get(session_key, {})
+    previous_customers = existing.get("customers", [])
+    merged_customers = []
+    for idx, customer in enumerate(customers):
+        previous = previous_customers[idx] if idx < len(previous_customers) else {}
+        merged_customers.append({
+            **previous,
+            **customer,
+            "filepath": customer.get("filepath") or previous.get("filepath"),
+            "filename": customer.get("filename") or previous.get("filename"),
+        })
+
+    _bulk_pending[session_key] = {
+        "customers": merged_customers,
+        "subject": subject,
+        "body_template": _fix_signature(body_template),
+    }
+
+
+def update_bulk_pdf_entry(session_key: str, customer_name: str, filepath: str, filename: str):
+    """Update one customer's PDF in the bulk session store."""
+    bulk = _last_bulk_pdfs.get(session_key)
+    if not bulk:
+        return False
+
+    from difflib import SequenceMatcher
+
+    for entry in bulk:
+        if SequenceMatcher(None, entry["name"].upper(), customer_name.upper()).ratio() > 0.7:
+            entry["filepath"] = filepath
+            entry["filename"] = filename
+            return True
+    return False
+
+
+def get_bulk_draft(session_key: str) -> dict | None:
+    return _bulk_pending.get(session_key)
+
+
+def clear_bulk_draft(session_key: str):
+    _bulk_pending.pop(session_key, None)
+
+
+def format_bulk_draft_display(session_key: str) -> str:
+    p = _bulk_pending.get(session_key)
+    if not p:
+        return "No pending bulk email draft."
+    lines = ["---\n[Bulk Email Draft]"]
+    for c in p["customers"]:
+        line = f"• {c['name']} → {c['email']}"
+        if c.get("cc"):
+            line += f" | CC: {c['cc']}"
+        line += f" | PDF: {c.get('filename', 'None')}"
+        lines.append(line)
+    lines.append(f"\nSubject: {p['subject']}")
+    lines.append(f"Body (same for all):\n{p['body_template']}")
+    lines.append(f"\nTotal recipients: {len(p['customers'])}\n---")
+    return "\n".join(lines)
+
+
+def send_bulk_email(session_key: str) -> dict:
+    """Send one email per customer in the bulk draft."""
+    p = _bulk_pending.get(session_key)
+    if not p:
+        return {"success": False, "message": "No pending bulk email draft found."}
+    if not EMAIL_ADDRESS or not EMAIL_PASSWORD:
+        return {"success": False, "message": "Email credentials not configured in .env"}
+
+    results = {"sent": [], "failed": []}
+    for c in p["customers"]:
+        try:
+            msg = MIMEMultipart()
+            msg["From"] = EMAIL_ADDRESS
+            msg["To"] = c["email"]
+            msg["Subject"] = p["subject"]
+            cc_value = c.get("cc")
+            if cc_value:
+                msg["Cc"] = cc_value if isinstance(cc_value, str) else ", ".join(cc_value)
+            # Personalise body with customer name
+            body = p["body_template"].replace("{customer_name}", c["name"])
+            msg.attach(MIMEText(_body_to_html(body), "html", "utf-8"))
+
+            all_recipients = [c["email"]] + extract_emails(cc_value if isinstance(cc_value, str) else ", ".join(cc_value or []))
+
+            filepath = c.get("filepath")
+            if filepath and os.path.exists(filepath):
+                with open(filepath, "rb") as f:
+                    part = MIMEBase("application", "octet-stream")
+                    part.set_payload(f.read())
+                encoders.encode_base64(part)
+                part.add_header("Content-Disposition",
+                                f'attachment; filename="{os.path.basename(filepath)}"')
+                msg.attach(part)
+
+            with smtplib.SMTP(EMAIL_SMTP_HOST, EMAIL_SMTP_PORT) as server:
+                server.ehlo()
+                server.starttls()
+                server.login(EMAIL_ADDRESS, EMAIL_PASSWORD)
+                server.sendmail(EMAIL_ADDRESS, all_recipients, msg.as_string())
+
+            results["sent"].append(c["name"])
+        except Exception as e:
+            results["failed"].append({"name": c["name"], "error": str(e)})
+
+    clear_bulk_draft(session_key)
+    return {"success": True, "sent": results["sent"], "failed": results["failed"]}
 
 def get_draft(session_key: str) -> dict | None:
     return _pending.get(session_key)

@@ -199,6 +199,19 @@ def get_salesman_detailed_aging(salesman_name: str) -> list[dict]:
     """
     return execute_sql(sql, {"name": f"%{salesman_name}%"})
 
+def get_customers_under_salesman(salesman_name: str) -> list[str]:
+    """Return distinct customer names under a salesman (invoice rows only)."""
+    sql = """
+        SELECT DISTINCT REGEXP_REPLACE(customer_name, '\\s+', ' ', 'g') AS customer_name
+        FROM aging_receivables
+        WHERE REGEXP_REPLACE(salesman_name, '\\s+', ' ', 'g') ILIKE :name
+          AND row_type = 'invoice'
+          AND customer_name IS NOT NULL
+        ORDER BY customer_name
+    """
+    rows = execute_sql(sql, {"name": f"%{salesman_name}%"})
+    return [r["customer_name"] for r in rows]
+
 # ── PAYABLES ──
 PAYABLES_TABLE = "aging_payables"
 
