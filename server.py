@@ -8,15 +8,16 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from apscheduler.triggers.cron import CronTrigger
 
 from config import CORS_ORIGINS
 from auth import create_users_table
-from database import create_chat_tables
+from database import create_chat_tables, create_api_usage_table
 from routes.auth_routes import router as auth_router
 from routes.chat_routes import router as chat_router
 from routes.document_routes import router as document_router
 from routes.transcribe_routes import router as transcribe_router
-from database import create_chat_tables, create_api_usage_table
+from jobs.weekly_receivables import send_weekly_receivables_emails
 
 scheduler = AsyncIOScheduler()
 
@@ -27,6 +28,13 @@ async def lifespan(app):
     create_users_table()
     create_chat_tables()
     create_api_usage_table()
+    scheduler.add_job(
+        send_weekly_receivables_emails,
+        # trigger=CronTrigger(day_of_week="mon", hour=5, minute=0, timezone="UTC"),  # 10:00 AM PKT
+        trigger=CronTrigger(hour=12, minute=10, timezone="UTC"),
+        id="weekly_receivables",
+        replace_existing=True,
+    )
     scheduler.start()
     print("[SERVER] Started")
     yield
