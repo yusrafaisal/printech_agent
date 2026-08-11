@@ -23,10 +23,16 @@ from tools.email import _body_to_html
 
 logger = logging.getLogger(__name__)
 
-# These salesmen receive the full company-wide aging report instead of their own
-TEAM_HEADS = {"Babar Rehman", "Raghib Ali", "Basit Shakeel"}
+# Hardcoded — get full company report, not their own salesman slice
+# (they don't appear as salesmen in aging_receivables data)
+TEAM_HEADS = [
+    {"name": "Babar Rehman",  "email": "babar.rehman@printechpackages.com"},
+    {"name": "Raghib Ali",    "email": "ali.raza@printechpackages.com"},
+    {"name": "Anas Habib",   "email": "anas.habib@printechpackages.com"},
+    {"name": "Basit Shakeel", "email": "erp.support@printechpackages.com"},
+]
 
-# Always sent the full report regardless of their salesman_emails entry
+# Temporary — remove after testing
 TEST_RECIPIENTS = [
     {"name": "Yusra Faisal", "email": "yusra.faisal@printechpackages.com"},
 ]
@@ -70,7 +76,9 @@ def _send_salesman_email(salesman_name: str, email: str, filepath: str, filename
 def send_weekly_receivables_emails():
     """
     Entry point called by APScheduler every Monday 10:00 AM PKT.
-    Iterates all salesmen, generates their aging PDF, and sends it.
+    - TEST_RECIPIENTS: full report (temporary)
+    - TEAM_HEADS: full report (permanent, hardcoded emails)
+    - All others: their own salesman slice
     """
     as_on = datetime.now().strftime("%d/%m/%Y")
     logger.info(f"[weekly_receivables] Job started — {as_on}")
@@ -86,7 +94,7 @@ def send_weekly_receivables_emails():
 
     sent, skipped, failed = [], [], []
 
-    # Generate full report once — reused for all team heads + test recipients
+    # Generate full report once — reused for team heads + test recipients
     full_report_cache: tuple | None = None
 
     def _get_full_report():
@@ -97,7 +105,7 @@ def send_weekly_receivables_emails():
             full_report_cache = generate_receivables_pdf(all_rows, entity_name="All Salesmen")
         return full_report_cache
 
-    # Send test recipients the full report first
+    # 1. Test recipients
     for recipient in TEST_RECIPIENTS:
         try:
             filepath, filename, _ = _get_full_report()
@@ -108,9 +116,24 @@ def send_weekly_receivables_emails():
             logger.error(f"[weekly_receivables] Failed for test recipient {recipient['name']}: {e}")
             failed.append({"name": recipient["name"], "error": str(e)})
 
-    for name in salesman_names:
+    # 2. Team heads — full report, hardcoded emails (not in aging_receivables)
+    for head in TEAM_HEADS:
         try:
-            # 1. Resolve email
+            filepath, filename, _ = _get_full_report()
+            _send_salesman_email(head["name"], head["email"], filepath, filename, as_on)
+            sent.append(f"{head['name']} [TEAM HEAD]")
+            logger.info(f"[weekly_receivables] Full report sent to team head: {head['name']} <{head['email']}>")
+        except Exception as e:
+            logger.error(f"[weekly_receivables] Failed for team head {head['name']}: {e}")
+            failed.append({"name": head["name"], "error": str(e)})
+
+    # 3. Regular salesmen — their own slice
+    TEAM_HEAD_NAMES = {head["name"].upper() for head in TEAM_HEADS}
+    for name in salesman_names:
+        if name.upper() in TEAM_HEAD_NAMES:
+            logger.info(f"[weekly_receivables] Skipping {name} — handled as team head")
+            continue
+        try:
             matches = get_salesman_email(name)
             if not matches:
                 logger.warning(f"[weekly_receivables] No email for: {name}")
@@ -118,19 +141,13 @@ def send_weekly_receivables_emails():
                 continue
             email = matches[0]["email"]
 
-            # 2. Team heads get full company report; others get their own
-            if name in TEAM_HEADS:
-                filepath, filename, _ = _get_full_report()
-                logger.info(f"[weekly_receivables] Sending full report to team head: {name}")
-            else:
-                rows = get_salesman_detailed_aging(name)
-                if not rows:
-                    logger.warning(f"[weekly_receivables] No data for: {name}")
-                    skipped.append(name)
-                    continue
-                filepath, filename, _ = generate_receivables_pdf(rows, entity_name=name)
+            rows = get_salesman_detailed_aging(name)
+            if not rows:
+                logger.warning(f"[weekly_receivables] No data for: {name}")
+                skipped.append(name)
+                continue
 
-            # 3. Send
+            filepath, filename, _ = generate_receivables_pdf(rows, entity_name=name)
             _send_salesman_email(name, email, filepath, filename, as_on)
             sent.append(name)
             logger.info(f"[weekly_receivables] Sent to {name} <{email}>")
