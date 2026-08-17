@@ -1,8 +1,22 @@
+import asyncio
+asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+
 import sys, io
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace')
 sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8', errors='replace')
 
-import asyncio
+import logging
+from logging.handlers import RotatingFileHandler
+
+handler = RotatingFileHandler(
+    r"C:\Users\Administrator\Desktop\ptp_agent\logs\printtech.log",
+    maxBytes=5 * 1024 * 1024,
+    backupCount=2
+)
+handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+logging.getLogger().addHandler(handler)
+logging.getLogger().setLevel(logging.INFO)
+
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
@@ -30,9 +44,10 @@ async def lifespan(app):
     create_api_usage_table()
     scheduler.add_job(
         send_weekly_receivables_emails,
-        trigger=CronTrigger(day_of_week="mon,thu", hour=5, minute=35, timezone="UTC"),
+        trigger=CronTrigger(day_of_week="mon,tue,thu", hour=5, minute=30, timezone="UTC"),
         id="weekly_receivables",
         replace_existing=True,
+        misfire_grace_time=3600,
     )
     scheduler.start()
     print("[SERVER] Started")
