@@ -9,7 +9,7 @@ import logging
 from logging.handlers import RotatingFileHandler
 
 handler = RotatingFileHandler(
-    r"C:\Users\Administrator\Desktop\ptp_agent\logs\printtech.log",
+    r"C:\Users\Administrator\Desktop\printech_agent\logs\printtech.log",
     maxBytes=5 * 1024 * 1024,
     backupCount=2
 )
