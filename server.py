@@ -46,7 +46,7 @@ async def lifespan(app):
     create_api_usage_table()
     scheduler.add_job(
         send_weekly_receivables_emails,
-        trigger=CronTrigger(day_of_week="mon,tue,thu", hour=5, minute=30, timezone="UTC"),
+        trigger=CronTrigger(day_of_week="mon,thu", hour=5, minute=30, timezone="UTC"),
         id="weekly_receivables",
         replace_existing=True,
         misfire_grace_time=3600,
