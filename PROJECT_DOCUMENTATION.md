@@ -17,7 +17,7 @@ This document is meant to be handed to an AI so it can quickly understand curren
 - routes/: FastAPI route modules (auth, chat, documents, transcribe).
 - agents/: LangGraph agents (receivable, payable, sales_tax, stock_p1, stock_p3, sale_order_p1, sale_order_p3).
 - tools/: SQL execution, PDF generation, email draft/send logic, invoice finder.
-- jobs/: Scheduled background jobs (weekly_receivables.py).
+- jobs/: Scheduled background jobs (weekly_receivables.py, weekly_stock_p3.py).
 - load_receivables_to_postgres.py: Parse ERP receivables Excel into PostgreSQL.
 - load_payables_to_postgres.py: Parse ERP payables Excel into PostgreSQL.
 - load_stock_p1_to_postgres.py: Parse ERP Item Trial Balance Excel (Plant 1) into PostgreSQL.
@@ -34,7 +34,7 @@ This document is meant to be handed to an AI so it can quickly understand curren
 server.py builds the FastAPI app and in lifespan:
 - Sets ThreadPoolExecutor for blocking tasks.
 - Creates users table and chat tables.
-- Registers and starts AsyncIOScheduler with the weekly receivables email job (see Scheduled Jobs section).
+- Registers and starts AsyncIOScheduler with scheduled email jobs (see Scheduled Jobs section).
 - Mounts routers for auth, chat, documents, transcribe.
 
 ### Configuration
@@ -165,7 +165,9 @@ All seven agents are implemented and wired in chat_routes.py.
   - Stock P3 helpers: fuzzy_name_search_stock_p3, get_stock_p3_all_items_flat,
     get_stock_p3_detailed_by_item_group, get_stock_p3_detailed_by_sub_category,
     get_stock_p3_summary_by_item_group, get_stock_p3_summary_by_sub_category,
-    get_stock_p3_grand_total.
+    get_stock_p3_grand_total, get_stock_p3_by_sub_category_days_over(min_days, filter_sub).
+  - get_stock_p3_by_sub_category_days_over: filters stock_p3 items where days > min_days,
+    optionally filtered by sub_category (ILIKE). Used by weekly_stock_p3 job.
   - Schema hints for the LLM in RECEIVABLES_SCHEMA, PAYABLES_SCHEMA, STOCK_P1_SCHEMA, STOCK_P3_SCHEMA, SALE_ORDERS_P1_SCHEMA, SALE_ORDERS_P3_SCHEMA.
   - Sale Orders P1 helpers: fuzzy_name_search_sale_orders_p1, get_sale_orders_p1_complete_detail,
     get_sale_orders_p1_summary, get_sale_orders_p1_by_salesman_detail, get_sale_orders_p1_by_salesman_summary,
@@ -198,7 +200,7 @@ All seven agents are implemented and wired in chat_routes.py.
   - capture_draft_from_llm_output parses LLM output into draft JSON or text block.
   - send_email uses SMTP with HTML conversion and optional PDF attachments.
   - cancel_email clears draft.
-  - _body_to_html: converts plain text / markdown to HTML. Also used by weekly_receivables job for automated emails.
+  - _body_to_html: converts plain text / markdown to HTML. Also used by weekly_receivables and weekly_stock_p3 jobs for automated emails.
   - send_bulk_email: sends one email per customer in a bulk draft session.
 
 ### Scheduled Jobs
@@ -217,10 +219,23 @@ Registered in server.py lifespan via APScheduler's AsyncIOScheduler.
   - PDF attached directly via SMTP — no draft store, no session, no user interaction required.
   - Logs: sent / skipped (no email or no data) / failed logged via Python logging module.
 
+- jobs/weekly_stock_p3.py: send_weekly_stock_p3_email
+  - Trigger: configured in server.py (currently Thursday at scheduled time — update as needed).
+  - misfire_grace_time=3600: fires even if server was down, as long as it restarts within 1 hour.
+  - Fetches Stock P3 items via get_stock_p3_by_sub_category_days_over(min_days=60, filter_sub="board").
+  - Generates one PDF (generate_stock_p1_pdf with group_by="sub_category", prefix="stock_p3").
+  - Sends personalized email with PDF attached to all recipients in STOCK_P3_RECIPIENTS list.
+  - Current recipients: Asad Sultan, Shahroz Ansari, Aliza Intekhab, Muhammad Waseem, Murtaza Rizvi, ERP Support, Abdul Razzaq.
+  - PDF generated once, reused for all recipients — each gets their own personalized email body.
+  - Config constants in jobs/weekly_stock_p3.py: STOCK_P3_RECIPIENTS (list of name+email dicts), STOCK_P3_MIN_DAYS (default 60).
+  - Email subject: "Stock P3 – Board Sub Category (Days > 60) – {as_on}".
+  - Logs: sent/failed per recipient logged via Python logging module.
+
 - Logging configuration (server.py):
-  - RotatingFileHandler writes to C:\Users\Administrator\Desktop\printech_agent\logs\printtech.log.
+  - RotatingFileHandler path is dynamic: os.path.join(os.path.dirname(__file__), "logs", "printtech.log").
+  - Logs folder auto-created on startup — works on both local and remote server without hardcoding paths.
   - Max 5MB per file, 2 backups (3 files total, ~15MB max).
-  - All [weekly_receivables] logs and uvicorn logs captured here.
+  - All [weekly_receivables], [weekly_stock_p3] logs and uvicorn logs captured here.
   - NSSM stdout/stderr also pointed to same logs\ folder.
 
 ### Background processes
