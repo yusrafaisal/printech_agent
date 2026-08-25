@@ -617,6 +617,30 @@ def get_stock_p3_detailed_by_sub_category(filter_sub: str = None) -> list[dict]:
         """
         return execute_sql(sql)
 
+def get_stock_p3_by_sub_category_days_over(min_days: int = 60, filter_sub: str = None) -> list[dict]:
+    """All stock_p3 item rows with days > min_days, ordered by sub_category."""
+    if filter_sub:
+        sql = """
+            SELECT row_type, item_code, item_description, grn_no, grn_date,
+                   days, opening, receipt, issue, closing, area, item_group, sub_category
+            FROM stock_p3
+            WHERE row_type = 'item'
+              AND days > :min_days
+              AND sub_category ILIKE :sub
+            ORDER BY sub_category, id ASC
+        """
+        return execute_sql(sql, {"min_days": min_days, "sub": f"%{filter_sub}%"})
+    else:
+        sql = """
+            SELECT row_type, item_code, item_description, grn_no, grn_date,
+                   days, opening, receipt, issue, closing, area, item_group, sub_category
+            FROM stock_p3
+            WHERE row_type = 'item'
+              AND days > :min_days
+            ORDER BY sub_category, id ASC
+        """
+        return execute_sql(sql, {"min_days": min_days})
+
 
 def get_stock_p3_summary_by_item_group(filter_group: str = None) -> list[dict]:
     """Item group totals only for stock_p3."""

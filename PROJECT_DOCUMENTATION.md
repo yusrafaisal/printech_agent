@@ -17,6 +17,7 @@ This document is meant to be handed to an AI so it can quickly understand curren
 - routes/: FastAPI route modules (auth, chat, documents, transcribe).
 - agents/: LangGraph agents (receivable, payable, sales_tax, stock_p1, stock_p3, sale_order_p1, sale_order_p3).
 - tools/: SQL execution, PDF generation, email draft/send logic, invoice finder.
+- jobs/: Scheduled background jobs (weekly_receivables.py).
 - load_receivables_to_postgres.py: Parse ERP receivables Excel into PostgreSQL.
 - load_payables_to_postgres.py: Parse ERP payables Excel into PostgreSQL.
 - load_stock_p1_to_postgres.py: Parse ERP Item Trial Balance Excel (Plant 1) into PostgreSQL.
@@ -33,7 +34,7 @@ This document is meant to be handed to an AI so it can quickly understand curren
 server.py builds the FastAPI app and in lifespan:
 - Sets ThreadPoolExecutor for blocking tasks.
 - Creates users table and chat tables.
-- Starts AsyncIOScheduler (no jobs scheduled yet).
+- Registers and starts AsyncIOScheduler with the weekly receivables email job (see Scheduled Jobs section).
 - Mounts routers for auth, chat, documents, transcribe.
 
 ### Configuration
@@ -197,6 +198,30 @@ All seven agents are implemented and wired in chat_routes.py.
   - capture_draft_from_llm_output parses LLM output into draft JSON or text block.
   - send_email uses SMTP with HTML conversion and optional PDF attachments.
   - cancel_email clears draft.
+  - _body_to_html: converts plain text / markdown to HTML. Also used by weekly_receivables job for automated emails.
+  - send_bulk_email: sends one email per customer in a bulk draft session.
+
+### Scheduled Jobs
+Registered in server.py lifespan via APScheduler's AsyncIOScheduler.
+
+- jobs/weekly_receivables.py: send_weekly_receivables_emails
+  - Trigger: every Monday, Tuesday, and Thursday at 10:30 AM PKT (05:30 UTC).
+  - misfire_grace_time=3600: fires even if server was down at scheduled time, as long as it restarts within 1 hour.
+  - Three recipient categories:
+    1. TEST_RECIPIENTS: hardcoded list, always sent full company-wide aging PDF. Currently contains Yusra Faisal. Empty this list after testing.
+    2. TEAM_HEADS: hardcoded list of managers (Babar Rehman, Raghib Ali, Basit Shakeel) with their emails. Always sent full company-wide aging PDF. These are not present as salesmen in aging_receivables so must be hardcoded.
+    3. Regular salesmen: pulled from get_all_salesman_names() (distinct salesman_name from aging_receivables). Each gets their own per-salesman PDF via get_salesman_detailed_aging(). Email resolved via get_salesman_email() using pg_trgm fuzzy match on salesman_emails table. Salesmen with no email entry are skipped with a warning log.
+  - Full company report (get_complete_receivables_detail → generate_receivables_pdf) is generated once and cached in memory, reused for all team heads and test recipients.
+  - Salesman names in aging_receivables are ALL CAPS; TEAM_HEAD_NAMES set uses .upper() comparison to skip team heads from the regular salesman loop.
+  - Email body: plain text with salesman name and as-on date, converted to HTML via _body_to_html.
+  - PDF attached directly via SMTP — no draft store, no session, no user interaction required.
+  - Logs: sent / skipped (no email or no data) / failed logged via Python logging module.
+
+- Logging configuration (server.py):
+  - RotatingFileHandler writes to C:\Users\Administrator\Desktop\printech_agent\logs\printtech.log.
+  - Max 5MB per file, 2 backups (3 files total, ~15MB max).
+  - All [weekly_receivables] logs and uvicorn logs captured here.
+  - NSSM stdout/stderr also pointed to same logs\ folder.
 
 ### Background processes
 - watcher.py

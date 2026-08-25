@@ -19,6 +19,27 @@ handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(me
 logging.getLogger().addHandler(handler)
 logging.getLogger().setLevel(logging.INFO)
 
+# import asyncio
+
+# import sys, io
+# try:
+#     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace')
+#     sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8', errors='replace')
+# except AttributeError:
+#     pass
+
+# import os
+# import logging
+# from logging.handlers import RotatingFileHandler
+
+# LOG_PATH = os.path.join(os.path.dirname(__file__), "logs", "printtech.log")
+# os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
+
+# handler = RotatingFileHandler(LOG_PATH, maxBytes=5 * 1024 * 1024, backupCount=2)
+# handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+# logging.getLogger().addHandler(handler)
+# logging.getLogger().setLevel(logging.INFO)
+
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
@@ -34,6 +55,7 @@ from routes.chat_routes import router as chat_router
 from routes.document_routes import router as document_router
 from routes.transcribe_routes import router as transcribe_router
 from jobs.weekly_receivables import send_weekly_receivables_emails
+from jobs.weekly_stock_p3 import send_weekly_stock_p3_email
 
 scheduler = AsyncIOScheduler()
 
@@ -48,6 +70,13 @@ async def lifespan(app):
         send_weekly_receivables_emails,
         trigger=CronTrigger(day_of_week="mon,thu", hour=5, minute=30, timezone="UTC"),
         id="weekly_receivables",
+        replace_existing=True,
+        misfire_grace_time=3600,
+    )
+    scheduler.add_job(
+        send_weekly_stock_p3_email,
+        trigger=CronTrigger(day_of_week="tue, fri", hour=11, minute=51, timezone="UTC"),  # tuesday and friday 10AM PKT — change as needed
+        id="weekly_stock_p3",
         replace_existing=True,
         misfire_grace_time=3600,
     )
