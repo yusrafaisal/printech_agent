@@ -75,7 +75,7 @@ async def lifespan(app):
     )
     scheduler.add_job(
         send_weekly_stock_p3_email,
-        trigger=CronTrigger(day_of_week="tue, fri", hour=5, minute=30, timezone="UTC"),  # tuesday and friday 10AM PKT — change as needed
+        trigger=CronTrigger(day_of_week="tue, fri", hour=6, minute=30, timezone="UTC"),  # tuesday and friday 10AM PKT — change as needed
         id="weekly_stock_p3",
         replace_existing=True,
         misfire_grace_time=3600,
