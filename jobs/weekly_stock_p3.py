@@ -41,94 +41,77 @@ STOCK_P3_RECIPIENTS = [
 STOCK_P3_MIN_DAYS = 60
 # ─────────────────────────────────────────────────────────────────────────────
 
-
 def _build_email_body(recipient_name: str, as_on: str, min_days: int) -> str:
     return f"""
 <html>
-<body style="margin:0;padding:0;background:#f4f4f4;font-family:Arial,sans-serif;">
-  <table width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f4;padding:30px 0;">
-    <tr><td align="center">
-      <table width="600" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:6px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,0.08);">
+<body style="margin:0;padding:40px 0;background:#ffffff;font-family:Arial,sans-serif;color:#333333;">
+  <table width="600" cellpadding="0" cellspacing="0" style="margin:0 auto;">
 
-        <!-- Header -->
-        <tr>
-          <td style="background:#1F3166;padding:24px 32px;">
-            <p style="margin:0;color:#ffffff;font-size:18px;font-weight:bold;">PRINTECH PACKAGES (Pvt.) Ltd.</p>
-            <p style="margin:4px 0 0;color:#a8b8e8;font-size:12px;letter-spacing:1px;">STOCK REPORT NOTIFICATION</p>
-          </td>
-        </tr>
+    <!-- Company Header -->
+    <tr>
+      <td style="padding-bottom:24px;border-bottom:2px solid #333333;">
+        <p style="margin:0;font-size:16px;font-weight:bold;">PRINTECH PACKAGES (Pvt.) Ltd.</p>
+        <p style="margin:4px 0 0;font-size:11px;color:#666666;letter-spacing:1px;">STOCK P3 REPORT — BOARD SUB CATEGORY</p>
+      </td>
+    </tr>
 
-        <!-- Body -->
-        <tr>
-          <td style="padding:32px;">
-            <p style="margin:0 0 16px;color:#333;font-size:14px;">Dear <strong>{recipient_name}</strong>,</p>
-            <p style="margin:0 0 24px;color:#555;font-size:14px;line-height:1.6;">
-              Please find attached the <strong>Stock P3 (PT-3) Item Trial Balance</strong> report for the
-              <strong>Board Sub-Category</strong>, covering all items with stock aging over
-              <strong>{min_days} days</strong> as on <strong>{as_on}</strong>.
-            </p>
+    <!-- Greeting -->
+    <tr>
+      <td style="padding:28px 0 16px;">
+        <p style="margin:0;font-size:14px;">Dear <strong>{recipient_name}</strong>,</p>
+      </td>
+    </tr>
 
-            <!-- Info box -->
-            <table width="100%" cellpadding="0" cellspacing="0" style="background:#f0f4ff;border-left:4px solid #1F3166;border-radius:4px;margin-bottom:24px;">
-              <tr>
-                <td style="padding:16px 20px;">
-                  <p style="margin:0 0 8px;color:#1F3166;font-size:13px;font-weight:bold;">REPORT DETAILS</p>
-                  <p style="margin:0 0 4px;color:#444;font-size:13px;">📅 &nbsp;<strong>Report Date:</strong> {as_on}</p>
-                  <p style="margin:0 0 4px;color:#444;font-size:13px;">🏭 &nbsp;<strong>Plant:</strong> PT-3 (Plant 3)</p>
-                  <p style="margin:0 0 4px;color:#444;font-size:13px;">📦 &nbsp;<strong>Sub Category:</strong> Board</p>
-                  <p style="margin:0;color:#444;font-size:13px;">⏱ &nbsp;<strong>Aging Filter:</strong> Items with Days &gt; {min_days}</p>
-                </td>
-              </tr>
-            </table>
+    <!-- Body text -->
+    <tr>
+      <td style="padding-bottom:24px;">
+        <p style="margin:0;font-size:14px;line-height:1.7;">
+          Please find attached the <strong>Stock P3 (PT-3) Item Trial Balance Report</strong> for the
+          <strong>Board Sub-Category</strong>, covering all items with stock aging over
+          <strong>{min_days} days</strong> as on <strong>{as_on}</strong>.
+        </p>
+      </td>
+    </tr>
 
-            <!-- Attachments -->
-            <p style="margin:0 0 10px;color:#1F3166;font-size:13px;font-weight:bold;">ATTACHMENTS</p>
-            <table width="100%" cellpadding="0" cellspacing="0" style="margin-bottom:24px;">
-              <tr>
-                <td width="50%" style="padding:4px 8px 4px 0;">
-                  <table width="100%" style="background:#fff8e1;border:1px solid #ffe082;border-radius:4px;">
-                    <tr><td style="padding:12px 16px;color:#555;font-size:13px;">
-                      📄 &nbsp;<strong>PDF Report</strong><br>
-                      <span style="color:#888;font-size:12px;">For printing &amp; review</span>
-                    </td></tr>
-                  </table>
-                </td>
-                <td width="50%" style="padding:4px 0 4px 8px;">
-                  <table width="100%" style="background:#e8f5e9;border:1px solid #a5d6a7;border-radius:4px;">
-                    <tr><td style="padding:12px 16px;color:#555;font-size:13px;">
-                      📊 &nbsp;<strong>Excel File</strong><br>
-                      <span style="color:#888;font-size:12px;">For further analysis</span>
-                    </td></tr>
-                  </table>
-                </td>
-              </tr>
-            </table>
+    <!-- Report details -->
+    <tr>
+      <td style="padding:16px;background:#f7f7f7;border-left:3px solid #333333;">
+        <p style="margin:0 0 6px;font-size:12px;font-weight:bold;letter-spacing:0.5px;">REPORT DETAILS</p>
+        <p style="margin:0 0 4px;font-size:13px;"><strong>Report Date:</strong> {as_on}</p>
+        <p style="margin:0 0 4px;font-size:13px;"><strong>Plant:</strong> PT-3 (Plant 3)</p>
+        <p style="margin:0 0 4px;font-size:13px;"><strong>Sub Category:</strong> Board</p>
+        <p style="margin:0;font-size:13px;"><strong>Aging Filter:</strong> Items with Days &gt; {min_days}</p>
+      </td>
+    </tr>
 
-            <p style="margin:0 0 24px;color:#555;font-size:14px;">Kindly review and take necessary action.</p>
+    <!-- Attachments -->
+    <tr>
+      <td style="padding:24px 0 0;">
+        <p style="margin:0 0 8px;font-size:12px;font-weight:bold;letter-spacing:0.5px;">ATTACHMENTS</p>
+        <p style="margin:0 0 4px;font-size:13px;">1. &nbsp;<strong>PDF Report</strong> — for printing and review</p>
+        <p style="margin:0 0 20px;font-size:13px;">2. &nbsp;<strong>Excel File</strong> — for further analysis</p>
+        <p style="margin:0;font-size:14px;line-height:1.7;">Kindly review and take necessary action.</p>
+      </td>
+    </tr>
 
-            <!-- Divider -->
-            <hr style="border:none;border-top:1px solid #eee;margin:0 0 20px;">
+    <!-- Signature -->
+    <tr>
+      <td style="border-top:1px solid #dddddd;padding-top:20px;margin-top:28px;">
+        <p style="margin:0;font-size:13px;"><strong>Regards,</strong></p>
+        <p style="margin:6px 0 0;font-size:13px;font-weight:bold;">PrintTech Packages (Pvt.) Ltd.</p>
+      </td>
+    </tr>
 
-            <p style="margin:0;color:#333;font-size:13px;"><strong>Regards,</strong></p>
-            <p style="margin:4px 0 0;color:#1F3166;font-size:13px;font-weight:bold;">PrintTech Packages (Pvt.) Ltd.</p>
-          </td>
-        </tr>
+    <!-- Footer -->
+    <tr>
+      <td style="padding-top:32px;">
+        <p style="margin:0;font-size:11px;color:#999999;">This is an automated report generated by PTP AI. Please do not reply to this email.</p>
+      </td>
+    </tr>
 
-        <!-- Footer -->
-        <tr>
-          <td style="background:#f9f9f9;padding:16px 32px;border-top:1px solid #eee;">
-            <p style="margin:0;color:#aaa;font-size:11px;text-align:center;">
-              This is an automated report generated by PTP AI &nbsp;|&nbsp; Do not reply to this email
-            </p>
-          </td>
-        </tr>
-
-      </table>
-    </td></tr>
   </table>
 </body>
 </html>"""
-
 
 def _generate_excel(rows: list, as_on: str) -> tuple[str, str]:
     """Generate Excel file from stock rows. Returns (filepath, filename)."""

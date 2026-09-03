@@ -41,72 +41,66 @@ TEST_RECIPIENTS = [
 def _build_email_body(salesman_name: str, as_on: str) -> str:
     return f"""
 <html>
-<body style="margin:0;padding:0;background:#f4f4f4;font-family:Arial,sans-serif;">
-  <table width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f4;padding:30px 0;">
-    <tr><td align="center">
-      <table width="600" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:6px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,0.08);">
+<body style="margin:0;padding:40px 0;background:#ffffff;font-family:Arial,sans-serif;color:#333333;">
+  <table width="600" cellpadding="0" cellspacing="0" style="margin:0 auto;">
 
-        <!-- Header -->
-        <tr>
-          <td style="background:#2e7d32;padding:24px 32px;">
-            <p style="margin:0;color:#ffffff;font-size:18px;font-weight:bold;">PRINTECH PACKAGES (Pvt.) Ltd.</p>
-            <p style="margin:4px 0 0;color:#a5d6a7;font-size:12px;letter-spacing:1px;">AGING RECEIVABLES NOTIFICATION</p>
-          </td>
-        </tr>
+    <!-- Company Header -->
+    <tr>
+      <td style="padding-bottom:24px;border-bottom:2px solid #333333;">
+        <p style="margin:0;font-size:16px;font-weight:bold;">PRINTECH PACKAGES (Pvt.) Ltd.</p>
+        <p style="margin:4px 0 0;font-size:11px;color:#666666;letter-spacing:1px;">AGING RECEIVABLES REPORT</p>
+      </td>
+    </tr>
 
-        <!-- Body -->
-        <tr>
-          <td style="padding:32px;">
-            <p style="margin:0 0 16px;color:#333;font-size:14px;">Dear <strong>{salesman_name}</strong>,</p>
-            <p style="margin:0 0 24px;color:#555;font-size:14px;line-height:1.6;">
-              Please find attached your <strong>Aging Receivables Report</strong> as on <strong>{as_on}</strong>.
-            </p>
+    <!-- Greeting -->
+    <tr>
+      <td style="padding:28px 0 16px;">
+        <p style="margin:0;font-size:14px;">Dear <strong>{salesman_name}</strong>,</p>
+      </td>
+    </tr>
 
-            <!-- Info box -->
-            <table width="100%" cellpadding="0" cellspacing="0" style="background:#f1f8f1;border-left:4px solid #2e7d32;border-radius:4px;margin-bottom:24px;">
-              <tr>
-                <td style="padding:16px 20px;">
-                  <p style="margin:0 0 8px;color:#2e7d32;font-size:13px;font-weight:bold;">REPORT DETAILS</p>
-                  <p style="margin:0 0 4px;color:#444;font-size:13px;">📅 &nbsp;<strong>Report Date:</strong> {as_on}</p>
-                  <p style="margin:0;color:#444;font-size:13px;">👤 &nbsp;<strong>Salesman:</strong> {salesman_name}</p>
-                </td>
-              </tr>
-            </table>
+    <!-- Body text -->
+    <tr>
+      <td style="padding-bottom:24px;">
+        <p style="margin:0;font-size:14px;line-height:1.7;">
+          Please find attached your <strong>Aging Receivables Report</strong> as on <strong>{as_on}</strong>.
+        </p>
+      </td>
+    </tr>
 
-            <!-- Attachments -->
-            <p style="margin:0 0 10px;color:#2e7d32;font-size:13px;font-weight:bold;">ATTACHMENTS</p>
-            <table width="100%" cellpadding="0" cellspacing="0" style="margin-bottom:24px;">
-              <tr>
-                <td style="padding:4px 0;">
-                  <table width="100%" style="background:#fff8e1;border:1px solid #ffe082;border-radius:4px;">
-                    <tr><td style="padding:12px 16px;color:#555;font-size:13px;">
-                      📄 &nbsp;<strong>PDF Report</strong><br>
-                      <span style="color:#888;font-size:12px;">Detailed aging receivables for printing &amp; review</span>
-                    </td></tr>
-                  </table>
-                </td>
-              </tr>
-            </table>
+    <!-- Report details -->
+    <tr>
+      <td style="padding:16px;background:#f7f7f7;border-left:3px solid #333333;margin-bottom:24px;">
+        <p style="margin:0 0 6px;font-size:12px;font-weight:bold;letter-spacing:0.5px;">REPORT DETAILS</p>
+        <p style="margin:0 0 4px;font-size:13px;"><strong>Report Date:</strong> {as_on}</p>
+        <p style="margin:0;font-size:13px;"><strong>Salesman:</strong> {salesman_name}</p>
+      </td>
+    </tr>
 
-            <p style="margin:0 0 24px;color:#555;font-size:14px;">Kindly review the outstanding balances and follow up with customers accordingly.</p>
+    <!-- Action -->
+    <tr>
+      <td style="padding:24px 0 0;">
+        <p style="margin:0 0 28px;font-size:14px;line-height:1.7;">
+          Kindly review the outstanding balances and follow up with customers accordingly.
+        </p>
+      </td>
+    </tr>
 
-            <hr style="border:none;border-top:1px solid #eee;margin:0 0 20px;">
-            <p style="margin:0;color:#333;font-size:13px;"><strong>Regards,</strong></p>
-            <p style="margin:4px 0 0;color:#2e7d32;font-size:13px;font-weight:bold;">PrintTech Packages (Pvt.) Ltd.</p>
-          </td>
-        </tr>
+    <!-- Signature -->
+    <tr>
+      <td style="border-top:1px solid #dddddd;padding-top:20px;">
+        <p style="margin:0;font-size:13px;"><strong>Regards,</strong></p>
+        <p style="margin:6px 0 0;font-size:13px;font-weight:bold;">PrintTech Packages (Pvt.) Ltd.</p>
+      </td>
+    </tr>
 
-        <!-- Footer -->
-        <tr>
-          <td style="background:#f9f9f9;padding:16px 32px;border-top:1px solid #eee;">
-            <p style="margin:0;color:#aaa;font-size:11px;text-align:center;">
-              This is an automated report generated by PTP AI &nbsp;|&nbsp; Do not reply to this email
-            </p>
-          </td>
-        </tr>
+    <!-- Footer -->
+    <tr>
+      <td style="padding-top:32px;">
+        <p style="margin:0;font-size:11px;color:#999999;">This is an automated report generated by PTP AI. Please do not reply to this email.</p>
+      </td>
+    </tr>
 
-      </table>
-    </td></tr>
   </table>
 </body>
 </html>"""
