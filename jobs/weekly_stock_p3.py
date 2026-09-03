@@ -29,13 +29,13 @@ logger = logging.getLogger(__name__)
 
 # ── Config ───────────────────────────────────────────────────────────────────
 STOCK_P3_RECIPIENTS = [
-    {"name": "Asad Sultan",     "email": "m.asadsultan@printechpackages.com"},
-    {"name": "Shahroz Ansari",  "email": "shahroz.ansari@printechpackages.com"},
-    {"name": "Aliza Intekhab",  "email": "alizaintekhab@printechpackages.com"},
-    {"name": "Muhammad Waseem", "email": "store.offset@printechpackages.com"},
-    {"name": "Murtaza Rizvi",   "email": "murtaza@printechpackages.com"},
-    {"name": "ERP Support",     "email": "erp.support@printechpackages.com"},
-    {"name": "Abdul Razzaq",    "email": "abdul.razzaq@printechpackages.com"},
+    # {"name": "Asad Sultan",     "email": "m.asadsultan@printechpackages.com"},
+    # {"name": "Shahroz Ansari",  "email": "shahroz.ansari@printechpackages.com"},
+    # {"name": "Aliza Intekhab",  "email": "alizaintekhab@printechpackages.com"},
+    # {"name": "Muhammad Waseem", "email": "store.offset@printechpackages.com"},
+    # {"name": "Murtaza Rizvi",   "email": "murtaza@printechpackages.com"},
+    # {"name": "ERP Support",     "email": "erp.support@printechpackages.com"},
+    # {"name": "Abdul Razzaq",    "email": "abdul.razzaq@printechpackages.com"},
     {"name": "Yusra Faisal",    "email": "yusra.faisal@printechpackages.com"},
 ]
 STOCK_P3_MIN_DAYS = 60
@@ -43,18 +43,91 @@ STOCK_P3_MIN_DAYS = 60
 
 
 def _build_email_body(recipient_name: str, as_on: str, min_days: int) -> str:
-    return f"""Dear {recipient_name},
+    return f"""
+<html>
+<body style="margin:0;padding:0;background:#f4f4f4;font-family:Arial,sans-serif;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f4;padding:30px 0;">
+    <tr><td align="center">
+      <table width="600" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:6px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,0.08);">
 
-Please find attached the Stock P3 (PT-3) Item Trial Balance report for the Board sub-category, for all items with stock aging over {min_days} days as on {as_on}.
+        <!-- Header -->
+        <tr>
+          <td style="background:#1F3166;padding:24px 32px;">
+            <p style="margin:0;color:#ffffff;font-size:18px;font-weight:bold;">PRINTECH PACKAGES (Pvt.) Ltd.</p>
+            <p style="margin:4px 0 0;color:#a8b8e8;font-size:12px;letter-spacing:1px;">STOCK REPORT NOTIFICATION</p>
+          </td>
+        </tr>
 
-Two files are attached:
-- PDF report for printing/review
-- Excel file for further analysis
+        <!-- Body -->
+        <tr>
+          <td style="padding:32px;">
+            <p style="margin:0 0 16px;color:#333;font-size:14px;">Dear <strong>{recipient_name}</strong>,</p>
+            <p style="margin:0 0 24px;color:#555;font-size:14px;line-height:1.6;">
+              Please find attached the <strong>Stock P3 (PT-3) Item Trial Balance</strong> report for the
+              <strong>Board Sub-Category</strong>, covering all items with stock aging over
+              <strong>{min_days} days</strong> as on <strong>{as_on}</strong>.
+            </p>
 
-Kindly review and take necessary action.
+            <!-- Info box -->
+            <table width="100%" cellpadding="0" cellspacing="0" style="background:#f0f4ff;border-left:4px solid #1F3166;border-radius:4px;margin-bottom:24px;">
+              <tr>
+                <td style="padding:16px 20px;">
+                  <p style="margin:0 0 8px;color:#1F3166;font-size:13px;font-weight:bold;">REPORT DETAILS</p>
+                  <p style="margin:0 0 4px;color:#444;font-size:13px;">📅 &nbsp;<strong>Report Date:</strong> {as_on}</p>
+                  <p style="margin:0 0 4px;color:#444;font-size:13px;">🏭 &nbsp;<strong>Plant:</strong> PT-3 (Plant 3)</p>
+                  <p style="margin:0 0 4px;color:#444;font-size:13px;">📦 &nbsp;<strong>Sub Category:</strong> Board</p>
+                  <p style="margin:0;color:#444;font-size:13px;">⏱ &nbsp;<strong>Aging Filter:</strong> Items with Days &gt; {min_days}</p>
+                </td>
+              </tr>
+            </table>
 
-Regards,
-PrintTech Packages (Pvt.) Ltd."""
+            <!-- Attachments -->
+            <p style="margin:0 0 10px;color:#1F3166;font-size:13px;font-weight:bold;">ATTACHMENTS</p>
+            <table width="100%" cellpadding="0" cellspacing="0" style="margin-bottom:24px;">
+              <tr>
+                <td width="50%" style="padding:4px 8px 4px 0;">
+                  <table width="100%" style="background:#fff8e1;border:1px solid #ffe082;border-radius:4px;">
+                    <tr><td style="padding:12px 16px;color:#555;font-size:13px;">
+                      📄 &nbsp;<strong>PDF Report</strong><br>
+                      <span style="color:#888;font-size:12px;">For printing &amp; review</span>
+                    </td></tr>
+                  </table>
+                </td>
+                <td width="50%" style="padding:4px 0 4px 8px;">
+                  <table width="100%" style="background:#e8f5e9;border:1px solid #a5d6a7;border-radius:4px;">
+                    <tr><td style="padding:12px 16px;color:#555;font-size:13px;">
+                      📊 &nbsp;<strong>Excel File</strong><br>
+                      <span style="color:#888;font-size:12px;">For further analysis</span>
+                    </td></tr>
+                  </table>
+                </td>
+              </tr>
+            </table>
+
+            <p style="margin:0 0 24px;color:#555;font-size:14px;">Kindly review and take necessary action.</p>
+
+            <!-- Divider -->
+            <hr style="border:none;border-top:1px solid #eee;margin:0 0 20px;">
+
+            <p style="margin:0;color:#333;font-size:13px;"><strong>Regards,</strong></p>
+            <p style="margin:4px 0 0;color:#1F3166;font-size:13px;font-weight:bold;">PrintTech Packages (Pvt.) Ltd.</p>
+          </td>
+        </tr>
+
+        <!-- Footer -->
+        <tr>
+          <td style="background:#f9f9f9;padding:16px 32px;border-top:1px solid #eee;">
+            <p style="margin:0;color:#aaa;font-size:11px;text-align:center;">
+              This is an automated report generated by PTP AI &nbsp;|&nbsp; Do not reply to this email
+            </p>
+          </td>
+        </tr>
+
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>"""
 
 
 def _generate_excel(rows: list, as_on: str) -> tuple[str, str]:
@@ -182,7 +255,7 @@ def send_weekly_stock_p3_email():
                 msg["Subject"] = f"Stock P3 – Board Sub Category (Days > {STOCK_P3_MIN_DAYS}) – {as_on}"
 
                 body = _build_email_body(recipient["name"], as_on, STOCK_P3_MIN_DAYS)
-                msg.attach(MIMEText(_body_to_html(body), "html", "utf-8"))
+                msg.attach(MIMEText(body, "html", "utf-8"))
 
                 _attach_file(msg, pdf_filepath, pdf_filename)
                 _attach_file(msg, excel_filepath, excel_filename)
