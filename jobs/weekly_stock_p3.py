@@ -29,13 +29,13 @@ logger = logging.getLogger(__name__)
 
 # ── Config ───────────────────────────────────────────────────────────────────
 STOCK_P3_RECIPIENTS = [
-    # {"name": "Asad Sultan",     "email": "m.asadsultan@printechpackages.com"},
-    # {"name": "Shahroz Ansari",  "email": "shahroz.ansari@printechpackages.com"},
-    # {"name": "Aliza Intekhab",  "email": "alizaintekhab@printechpackages.com"},
-    # {"name": "Muhammad Waseem", "email": "store.offset@printechpackages.com"},
-    # {"name": "Murtaza Rizvi",   "email": "murtaza@printechpackages.com"},
-    # {"name": "ERP Support",     "email": "erp.support@printechpackages.com"},
-    # {"name": "Abdul Razzaq",    "email": "abdul.razzaq@printechpackages.com"},
+    {"name": "Asad Sultan",     "email": "m.asadsultan@printechpackages.com"},
+    {"name": "Shahroz Ansari",  "email": "shahroz.ansari@printechpackages.com"},
+    {"name": "Aliza Intekhab",  "email": "alizaintekhab@printechpackages.com"},
+    {"name": "Muhammad Waseem", "email": "store.offset@printechpackages.com"},
+    {"name": "Murtaza Rizvi",   "email": "murtaza@printechpackages.com"},
+    {"name": "ERP Support",     "email": "erp.support@printechpackages.com"},
+    {"name": "Abdul Razzaq",    "email": "abdul.razzaq@printechpackages.com"},
     {"name": "Yusra Faisal",    "email": "yusra.faisal@printechpackages.com"},
 ]
 STOCK_P3_MIN_DAYS = 60

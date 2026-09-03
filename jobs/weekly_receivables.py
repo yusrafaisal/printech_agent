@@ -26,10 +26,10 @@ logger = logging.getLogger(__name__)
 # Hardcoded — get full company report, not their own salesman slice
 # (they don't appear as salesmen in aging_receivables data)
 TEAM_HEADS = [
-    # {"name": "Babar Rehman",  "email": "babar.rehman@printechpackages.com"},
-    # {"name": "Raghib Ali",    "email": "ali.raza@printechpackages.com"},
-    # {"name": "Anas Habib",   "email": "anas.habib@printechpackages.com"},
-    # {"name": "Basit Shakeel", "email": "erp.support@printechpackages.com"},
+    {"name": "Babar Rehman",  "email": "babar.rehman@printechpackages.com"},
+    {"name": "Raghib Ali",    "email": "ali.raza@printechpackages.com"},
+    {"name": "Anas Habib",   "email": "anas.habib@printechpackages.com"},
+    {"name": "Basit Shakeel", "email": "erp.support@printechpackages.com"},
 ]
 
 # Temporary — remove after testing
