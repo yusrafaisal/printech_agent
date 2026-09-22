@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 # ── Config ───────────────────────────────────────────────────────────────────
 STOCK_P1_QC_REJECT_RECIPIENTS = [
     {"name": "Yusra Faisal", "email": "yusra.faisal@printechpackages.com"},
+    {"name": "Basit Shakeel", "email": "erp.support@printechpackages.com"},
 ]
 
 # ILIKE '%...%' match against stock_p1.area — adjust if you want it tighter/looser

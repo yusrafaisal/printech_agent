@@ -46,6 +46,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.date import DateTrigger
 
 from config import CORS_ORIGINS
 from auth import create_users_table
@@ -84,7 +85,7 @@ async def lifespan(app):
     scheduler.add_job(
         send_weekly_stock_p1_qc_reject_email,
         # trigger=CronTrigger(day_of_week="mon,wed,fri", hour=11, minute=0, timezone="UTC"),  # Mon/Wed/Fri 4:00 PM PKT
-        trigger=DateTrigger(run_date="2026-09-22 13:15:00", timezone="UTC"),  # 6:15 PM PKT today
+        trigger=DateTrigger(run_date="2026-09-22 15:33:00", timezone="UTC"),  # 6:15 PM PKT today
         id="weekly_stock_p1_qc_reject",
         replace_existing=True,
         misfire_grace_time=3600,
