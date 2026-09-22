@@ -56,6 +56,7 @@ from routes.document_routes import router as document_router
 from routes.transcribe_routes import router as transcribe_router
 from jobs.weekly_receivables import send_weekly_receivables_emails
 from jobs.weekly_stock_p3 import send_weekly_stock_p3_email
+from jobs.weekly_stock_p1_qc_reject import send_weekly_stock_p1_qc_reject_email
 
 scheduler = AsyncIOScheduler()
 
@@ -77,6 +78,14 @@ async def lifespan(app):
         send_weekly_stock_p3_email,
         trigger=CronTrigger(day_of_week="tue,fri", hour=6, minute=30, timezone="UTC"),  # tuesday and friday 10AM PKT — change as needed
         id="weekly_stock_p3",
+        replace_existing=True,
+        misfire_grace_time=3600,
+    )
+    scheduler.add_job(
+        send_weekly_stock_p1_qc_reject_email,
+        # trigger=CronTrigger(day_of_week="mon,wed,fri", hour=11, minute=0, timezone="UTC"),  # Mon/Wed/Fri 4:00 PM PKT
+        trigger=DateTrigger(run_date="2026-09-22 13:15:00", timezone="UTC"),  # 6:15 PM PKT today
+        id="weekly_stock_p1_qc_reject",
         replace_existing=True,
         misfire_grace_time=3600,
     )
