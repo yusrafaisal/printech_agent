@@ -177,7 +177,7 @@ def _build_email_html(recipient_name: str, complaints: list[dict], unit: str, as
 
   <table style="border-collapse:collapse;width:100%;font-size:12px;">
     <thead>
-      <tr style="background-color:#1F3166;color:#fff;">
+      <tr style="background-color:#000000;color:#fff;">
         <th style="padding:7px 8px;border:1px solid #ccc;text-align:left;">Trans. #</th>
         <th style="padding:7px 8px;border:1px solid #ccc;text-align:left;">Date</th>
         <th style="padding:7px 8px;border:1px solid #ccc;text-align:left;">Time</th>
