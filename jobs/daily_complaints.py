@@ -25,11 +25,21 @@ logger = logging.getLogger(__name__)
 PT1_RECIPIENTS = [
     {"name": "Yusra Faisal", "email": "yusra.faisal@printechpackages.com"},
     {"name": "Basit Shakeel", "email": "erp.support@printechpackages.com"},
+    {"name": "Rafay",         "email": "rafay@printechpackages.com"},
+    {"name": "Azmat Karim",   "email": "azmat.karim@printechpackages.com"},
+    {"name": "Babar Rehman",  "email": "babar.rehman@printechpackages.com"},
+    {"name": "Ali Raza",      "email": "ali.raza@printechpackages.com"},
+    {"name": "Anas Habib",    "email": "anas.habib@printechpackages.com"},
 ]
 
 PT3_RECIPIENTS = [
     {"name": "Yusra Faisal", "email": "yusra.faisal@printechpackages.com"},
     {"name": "Basit Shakeel", "email": "erp.support@printechpackages.com"},
+    {"name": "M. Annus",      "email": "m.annus@printechpackages.com"},
+    {"name": "Asad Sultan",   "email": "m.asadsultan@printechpackages.com"},
+    {"name": "Babar Rehman",  "email": "babar.rehman@printechpackages.com"},
+    {"name": "Ali Raza",      "email": "Ali.raza@printechpackages.com"},
+    {"name": "Anas Habib",    "email": "anas.habib@printechpackages.com"},
 ]
 
 COMPLAINTS_FILE = "fgl_customercomplaintlist.xls"
