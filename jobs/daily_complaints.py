@@ -11,6 +11,7 @@ Called directly from watcher.py when the file changes — not scheduled via APSc
 import logging
 import os
 import smtplib
+import threading
 from datetime import datetime
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
@@ -20,6 +21,7 @@ import pandas as pd
 from config import EMAIL_ADDRESS, EMAIL_PASSWORD, EMAIL_SMTP_HOST, EMAIL_SMTP_PORT
 
 logger = logging.getLogger(__name__)
+_send_lock = threading.Lock()
 
 # ── Config ────────────────────────────────────────────────────────────────────
 PT1_RECIPIENTS = [
@@ -244,6 +246,17 @@ def send_new_complaints_email(filepath: str):
     Entry point called from watcher.py when fgl_customercomplaintlist.xls changes.
     Reads the file, finds complaints with Trans. # > last seen, emails by unit.
     """
+    if not _send_lock.acquire(blocking=False):
+        logger.info("[daily_complaints] Already processing a file change; skipping duplicate trigger.")
+        return
+
+    try:
+        _send_new_complaints_email(filepath)
+    finally:
+        _send_lock.release()
+
+
+def _send_new_complaints_email(filepath: str):
     as_on = datetime.now().strftime("%d/%m/%Y")
     logger.info(f"[daily_complaints] Triggered — {as_on}")
 
