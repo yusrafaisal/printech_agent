@@ -19,6 +19,7 @@ from load_stock_p1_to_postgres import load_stock_p1_report
 from load_stock_p3_to_postgres import load_stock_p3_report
 from load_sale_orders_p1_to_postgres import load_sale_orders_p1_report
 from load_sale_orders_p3_to_postgres import load_sale_orders_p3_report
+from jobs.daily_complaints import send_new_complaints_email
 from tools.pdf import cleanup_pdf_folder
 from watchdog.observers.polling import PollingObserver
 from watchdog.events import FileSystemEventHandler
@@ -41,6 +42,7 @@ STOCK_P1_FILE   = "fin_itemtrialbalance_52.xls"
 STOCK_P3_FILE   = "fin_itemtrialbalance_pt3.xls"
 SALE_ORDER_P1_FILE = "fin_saleorderlog.xls"
 SALE_ORDER_P3_FILE = "fin_saleorderlog_pt3.xls"
+COMPLAINTS_FILE = "fgl_customercomplaintlist.xls"
 BACKUP_FOLDER   = r"C:\printech-reports\processed"
 POLL_INTERVAL_S = 5 * 60  # 5 minutes
 # ─────────────────────────────────────────────────────
@@ -97,6 +99,12 @@ class ReportChangeHandler(FileSystemEventHandler):
         elif filename == SALE_ORDER_P3_FILE.lower():
             print(f"\n[{now}] Watchdog detected change: SALE ORDERS P3")
             _do_load(event.src_path, load_sale_orders_p3_report, SALE_ORDER_P3_FILE, "SALE ORDERS P3")
+        elif filename == COMPLAINTS_FILE.lower():
+            print(f"\n[{now}] Watchdog detected change: COMPLAINTS")
+            try:
+                send_new_complaints_email(event.src_path)
+            except Exception as e:
+                print(f"  [COMPLAINTS] Failed: {e}")
 
 
 if __name__ == "__main__":
@@ -111,6 +119,7 @@ if __name__ == "__main__":
     print(f"  - {STOCK_P3_FILE}")
     print(f"  - {SALE_ORDER_P1_FILE}")
     print(f"  - {SALE_ORDER_P3_FILE}")
+    print(f"  - {COMPLAINTS_FILE}")
     print(f"Backups saved to: {BACKUP_FOLDER}")
     print(f"Poll interval: every {POLL_INTERVAL_S // 60} minutes")
     print("\nPress Ctrl+C to stop.\n")
@@ -128,6 +137,7 @@ if __name__ == "__main__":
     last_stock_p1_mtime = 0
     last_stock_p3_mtime = 0
     last_sale_order_p1_mtime = 0
+    last_complaints_mtime = 0
     last_sale_order_p3_mtime = 0
     cleanup_interval_s = 24 * 60 * 60
     last_cleanup_at    = time.monotonic()
@@ -211,6 +221,20 @@ if __name__ == "__main__":
                         print(f"[POLL] SALE ORDERS P3 unchanged")
                 except Exception as e:
                     print(f"[POLL] Error checking SALE ORDERS P3: {e}")
+                complaints_path = os.path.join(WATCH_FOLDER, COMPLAINTS_FILE)
+                try:
+                    mtime = os.path.getmtime(complaints_path)
+                    if mtime != last_complaints_mtime:
+                        last_complaints_mtime = mtime
+                        print(f"[POLL] Change detected: COMPLAINTS")
+                        try:
+                            send_new_complaints_email(complaints_path)
+                        except Exception as e:
+                            print(f"[POLL] COMPLAINTS email failed: {e}")
+                    else:
+                        print(f"[POLL] COMPLAINTS unchanged")
+                except Exception as e:
+                    print(f"[POLL] Error checking COMPLAINTS: {e}")
 
             # ── Daily PDF cleanup ──
             if now_m - last_cleanup_at >= cleanup_interval_s:
