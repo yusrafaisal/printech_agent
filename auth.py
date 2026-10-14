@@ -38,7 +38,7 @@ def create_users_table():
                 first_name VARCHAR(100) NOT NULL,
                 last_name VARCHAR(100) NOT NULL,
                 password_hash VARCHAR(255) NOT NULL,
-                access_scope VARCHAR(100) DEFAULT 'receivable,payable,sales_tax,stock_p1,stock_p3,sale_order_p1,sale_order_p3,material_availability'
+                access_scope VARCHAR(100) DEFAULT 'receivable,payable,sales_tax,stock_p1,stock_p3,sale_order_p1,sale_order_p3,material_availability',
                 created_at TIMESTAMP DEFAULT NOW(),
                 last_login TIMESTAMP,
                 total_input_tokens BIGINT DEFAULT 0,
