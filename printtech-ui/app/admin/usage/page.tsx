@@ -23,6 +23,7 @@ const AGENT_LABELS: Record<string, string> = {
     stock_p3: "Stock P3",
     sale_order_p1: "Sale Orders P1",
     sale_order_p3: "Sale Orders P3",
+    material_availability: "Material Availability",
     whisper: "Whisper (Voice)",
 };
 
@@ -34,6 +35,7 @@ const AGENT_COLORS: Record<string, string> = {
     stock_p3: "#22c55e",
     sale_order_p1: "#06b6d4",
     sale_order_p3: "#f97316",
+    material_availability: "#14b8a6",
     whisper: "#ec4899",
 };
 

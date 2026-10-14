@@ -52,6 +52,7 @@ type DataStatus = {
   stock_p3: string | null;
   sale_order_p1: string | null;
   sale_order_p3: string | null;
+  material_availability: string | null;
 };
 
 
@@ -60,11 +61,11 @@ const normalizePdfLinks = (text: string, apiBase: string): string => {
   const base = apiBase.replace(/\/$/, "");
   return text
     .replace(
-      /\]\(sandbox:\/documents\/((?:inv_|receivables_|payables_|generic_|stock_p1_|stock_p3_|sale_order_p1_|sale_order_p3_)[A-Za-z0-9_-]+\.pdf)\)/g,
+      /\]\(sandbox:\/documents\/((?:inv_|receivables_|payables_|generic_|stock_p1_|stock_p3_|sale_order_p1_|sale_order_p3_|material_availability_)[A-Za-z0-9_-]+\.pdf)\)/g,
       `](${base}/documents/$1)`
     )
     .replace(
-      /\]\(\/documents\/((?:inv_|receivables_|payables_|generic_|stock_p1_|stock_p3_|sale_order_p1_|sale_order_p3_)[A-Za-z0-9_-]+\.pdf)\)/g,
+      /\]\(\/documents\/((?:inv_|receivables_|payables_|generic_|stock_p1_|stock_p3_|sale_order_p1_|sale_order_p3_|material_availability_)[A-Za-z0-9_-]+\.pdf)\)/g,
       `](${base}/documents/$1)`
     );
 };
@@ -194,6 +195,7 @@ export default function Home() {
     stock_p3: null,
     sale_order_p1: null,
     sale_order_p3: null,
+    material_availability: null,
   });
   const [showDataTooltip, setShowDataTooltip] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(false);
@@ -282,6 +284,7 @@ export default function Home() {
           stock_p3: data.stock_p3 || null,
           sale_order_p1: data.sale_order_p1 || null,
           sale_order_p3: data.sale_order_p3 || null,
+          material_availability: data.material_availability || null,
         });
       } catch { }
     }
@@ -473,11 +476,11 @@ export default function Home() {
       prev.map((conv) =>
         conv.id === bulkDraftEditor.sessionId
           ? {
-              ...conv,
-              messages: conv.messages.map((message) =>
-                message.content === bulkDraftEditor.originalContent ? { ...message, content: updatedBulkDraft } : message
-              ),
-            }
+            ...conv,
+            messages: conv.messages.map((message) =>
+              message.content === bulkDraftEditor.originalContent ? { ...message, content: updatedBulkDraft } : message
+            ),
+          }
           : conv
       )
     );
@@ -611,6 +614,7 @@ export default function Home() {
       stock_p3: "Ask about stock items, item groups, movement, closing balances...",
       sale_order_p1: "Ask about sale orders, customers, items, and status...",
       sale_order_p3: "Ask about PT-3 sale orders, customers, items, and status...",
+      material_availability: "Ask about material availability e.g. 'Can we make 500kg of CAPPY PULPY ORANGE?'....",
     };
     return {
       title: "Printech Assistant",
@@ -1181,7 +1185,10 @@ export default function Home() {
                                 ? "Sale Orders - P1"
                                 : agent === "sale_order_p3"
                                   ? "Sale Orders - P3"
-                                  : agent
+                                  : agent === "material_availability"
+                                    ? "Material Availability"
+                                    : agent
+
                     }
                   </option>
                 ))}
@@ -1354,6 +1361,15 @@ export default function Home() {
                           </div>
                         </div>
                       )}
+                      {user?.agents?.includes("material_availability") && dataStatus.material_availability && (
+                        <div className="flex items-start gap-2">
+                          <span className="w-1.5 h-1.5 rounded-full bg-teal-400 shrink-0 mt-1" />
+                          <div>
+                            <p className="text-xs text-white/50 leading-none mb-0.5">Material Availability</p>
+                            <p className="text-xs text-white font-medium">{formatTimestamp(dataStatus.material_availability)}</p>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}
@@ -1472,167 +1488,167 @@ export default function Home() {
                     )}
                   </div>
                 ) : msg.content && isBulkEmailDraft(msg.content) ? (
-                <div className="max-w-[92%] sm:max-w-3xl">
-                  <div className="rounded-2xl rounded-tl-sm px-3 sm:px-4 py-3 bg-white/5 border border-white/10 text-white/85">
-                    <BulkEmailDraftCard content={msg.content} apiBase={API} />
+                  <div className="max-w-[92%] sm:max-w-3xl">
+                    <div className="rounded-2xl rounded-tl-sm px-3 sm:px-4 py-3 bg-white/5 border border-white/10 text-white/85">
+                      <BulkEmailDraftCard content={msg.content} apiBase={API} />
+                    </div>
+                    <div className="flex gap-2 mt-3 flex-wrap">
+                      <button
+                        onClick={() => sendBulkDraft(activeId!)}
+                        disabled={draftSendingId === activeId || isDraftFinalized(activeId!)}
+                        className="flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg transition-all border border-green-500/70 bg-black/40 text-white hover:bg-green-500/10 hover:border-green-400 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-black/40"
+                      >
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+                          <path d="M16.6915026,12.4744748 L3.50612381,13.2599618 C3.19218622,13.2599618 3.03521743,13.4170592 3.03521743,13.5741566 L1.15159189,20.0151496 C0.8376543,20.8006365 0.99,21.89 1.77946707,22.52 C2.41,22.99 3.50612381,23.1 4.13399899,22.9429026 L21.714504,14.0454487 C22.6563168,13.5741566 23.1272231,12.6315722 22.9702544,11.6889879 L4.13399899,1.05753491 C3.34915502,0.9004375 2.40734225,1.00636533 1.77946707,1.4776575 C0.994623095,2.10604706 0.837654326,3.0486314 1.15159189,3.99701575 L3.03521743,10.4380088 C3.03521743,10.5951061 3.19218622,10.7522035 3.50612381,10.7522035 L16.6915026,11.5376904 C16.6915026,11.5376904 17.1624089,11.5376904 17.1624089,12.0089825 C17.1624089,12.4744748 16.6915026,12.4744748 16.6915026,12.4744748 Z" />
+                        </svg>
+                        Send All
+                      </button>
+                      <button
+                        onClick={() => editBulkDraft(activeId!, msg.content)}
+                        disabled={draftSendingId === activeId || isDraftFinalized(activeId!)}
+                        className="flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg transition-all border border-blue-500/70 bg-black/40 text-white hover:bg-blue-500/10 hover:border-blue-400 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-black/40"
+                      >
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                          <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+                          <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+                        </svg>
+                        Edit
+                      </button>
+                      <button
+                        onClick={() => cancelBulkDraft(activeId!)}
+                        disabled={draftSendingId === activeId || isDraftFinalized(activeId!)}
+                        className="flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg transition-all border border-red-500/70 bg-black/40 text-white hover:bg-red-500/10 hover:border-red-400 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-black/40"
+                      >
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                          <line x1="18" y1="6" x2="6" y2="18" />
+                          <line x1="6" y1="6" x2="18" y2="18" />
+                        </svg>
+                        Cancel
+                      </button>
+                    </div>
                   </div>
-                  <div className="flex gap-2 mt-3 flex-wrap">
-                    <button
-                      onClick={() => sendBulkDraft(activeId!)}
-                      disabled={draftSendingId === activeId || isDraftFinalized(activeId!)}
-                      className="flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg transition-all border border-green-500/70 bg-black/40 text-white hover:bg-green-500/10 hover:border-green-400 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-black/40"
-                    >
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
-                        <path d="M16.6915026,12.4744748 L3.50612381,13.2599618 C3.19218622,13.2599618 3.03521743,13.4170592 3.03521743,13.5741566 L1.15159189,20.0151496 C0.8376543,20.8006365 0.99,21.89 1.77946707,22.52 C2.41,22.99 3.50612381,23.1 4.13399899,22.9429026 L21.714504,14.0454487 C22.6563168,13.5741566 23.1272231,12.6315722 22.9702544,11.6889879 L4.13399899,1.05753491 C3.34915502,0.9004375 2.40734225,1.00636533 1.77946707,1.4776575 C0.994623095,2.10604706 0.837654326,3.0486314 1.15159189,3.99701575 L3.03521743,10.4380088 C3.03521743,10.5951061 3.19218622,10.7522035 3.50612381,10.7522035 L16.6915026,11.5376904 C16.6915026,11.5376904 17.1624089,11.5376904 17.1624089,12.0089825 C17.1624089,12.4744748 16.6915026,12.4744748 16.6915026,12.4744748 Z" />
-                      </svg>
-                      Send All
-                    </button>
-                    <button
-                      onClick={() => editBulkDraft(activeId!, msg.content)}
-                      disabled={draftSendingId === activeId || isDraftFinalized(activeId!)}
-                      className="flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg transition-all border border-blue-500/70 bg-black/40 text-white hover:bg-blue-500/10 hover:border-blue-400 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-black/40"
-                    >
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                        <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
-                        <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
-                      </svg>
-                      Edit
-                    </button>
-                    <button
-                      onClick={() => cancelBulkDraft(activeId!)}
-                      disabled={draftSendingId === activeId || isDraftFinalized(activeId!)}
-                      className="flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg transition-all border border-red-500/70 bg-black/40 text-white hover:bg-red-500/10 hover:border-red-400 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-black/40"
-                    >
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                        <line x1="18" y1="6" x2="6" y2="18" />
-                        <line x1="6" y1="6" x2="18" y2="18" />
-                      </svg>
-                      Cancel
-                    </button>
-                  </div>
-                </div>
                 ) : msg.content && isEmailDraft(msg.content) ? (
-                <div className="max-w-[92%] sm:max-w-3xl">
-                  <div className="rounded-2xl rounded-tl-sm px-3 sm:px-4 py-3 bg-white/5 border border-white/10 text-white/85">
-                    <EmailDraftCard content={msg.content} apiBase={API} />
+                  <div className="max-w-[92%] sm:max-w-3xl">
+                    <div className="rounded-2xl rounded-tl-sm px-3 sm:px-4 py-3 bg-white/5 border border-white/10 text-white/85">
+                      <EmailDraftCard content={msg.content} apiBase={API} />
+                    </div>
+                    <div className="flex gap-2 mt-3 flex-wrap">
+                      <button
+                        onClick={() => sendDraft(activeId!, msg.content)}
+                        disabled={draftSendingId === activeId || isDraftFinalized(activeId!)}
+                        className="flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg transition-all border border-green-500/70 bg-black/40 text-white hover:bg-green-500/10 hover:border-green-400 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-black/40"
+                      >
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+                          <path d="M16.6915026,12.4744748 L3.50612381,13.2599618 C3.19218622,13.2599618 3.03521743,13.4170592 3.03521743,13.5741566 L1.15159189,20.0151496 C0.8376543,20.8006365 0.99,21.89 1.77946707,22.52 C2.41,22.99 3.50612381,23.1 4.13399899,22.9429026 L21.714504,14.0454487 C22.6563168,13.5741566 23.1272231,12.6315722 22.9702544,11.6889879 L4.13399899,1.05753491 C3.34915502,0.9004375 2.40734225,1.00636533 1.77946707,1.4776575 C0.994623095,2.10604706 0.837654326,3.0486314 1.15159189,3.99701575 L3.03521743,10.4380088 C3.03521743,10.5951061 3.19218622,10.7522035 3.50612381,10.7522035 L16.6915026,11.5376904 C16.6915026,11.5376904 17.1624089,11.5376904 17.1624089,12.0089825 C17.1624089,12.4744748 16.6915026,12.4744748 16.6915026,12.4744748 Z" />
+                        </svg>
+                        Send
+                      </button>
+                      <button
+                        onClick={() => editDraft(activeId!, i, msg.content)}
+                        disabled={draftSendingId === activeId || isDraftFinalized(activeId!)}
+                        className="flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg transition-all border border-blue-500/70 bg-black/40 text-white hover:bg-blue-500/10 hover:border-blue-400 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-black/40"
+                      >
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                          <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+                          <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+                        </svg>
+                        Edit
+                      </button>
+                      <button
+                        onClick={() => cancelDraft(activeId!)}
+                        disabled={draftSendingId === activeId || isDraftFinalized(activeId!)}
+                        className="flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg transition-all border border-red-500/70 bg-black/40 text-white hover:bg-red-500/10 hover:border-red-400 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-black/40"
+                      >
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                          <line x1="18" y1="6" x2="6" y2="18" />
+                          <line x1="6" y1="6" x2="18" y2="18" />
+                        </svg>
+                        Cancel
+                      </button>
+                    </div>
                   </div>
-                  <div className="flex gap-2 mt-3 flex-wrap">
-                    <button
-                      onClick={() => sendDraft(activeId!, msg.content)}
-                      disabled={draftSendingId === activeId || isDraftFinalized(activeId!)}
-                      className="flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg transition-all border border-green-500/70 bg-black/40 text-white hover:bg-green-500/10 hover:border-green-400 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-black/40"
-                    >
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
-                        <path d="M16.6915026,12.4744748 L3.50612381,13.2599618 C3.19218622,13.2599618 3.03521743,13.4170592 3.03521743,13.5741566 L1.15159189,20.0151496 C0.8376543,20.8006365 0.99,21.89 1.77946707,22.52 C2.41,22.99 3.50612381,23.1 4.13399899,22.9429026 L21.714504,14.0454487 C22.6563168,13.5741566 23.1272231,12.6315722 22.9702544,11.6889879 L4.13399899,1.05753491 C3.34915502,0.9004375 2.40734225,1.00636533 1.77946707,1.4776575 C0.994623095,2.10604706 0.837654326,3.0486314 1.15159189,3.99701575 L3.03521743,10.4380088 C3.03521743,10.5951061 3.19218622,10.7522035 3.50612381,10.7522035 L16.6915026,11.5376904 C16.6915026,11.5376904 17.1624089,11.5376904 17.1624089,12.0089825 C17.1624089,12.4744748 16.6915026,12.4744748 16.6915026,12.4744748 Z" />
-                      </svg>
-                      Send
-                    </button>
-                    <button
-                      onClick={() => editDraft(activeId!, i, msg.content)}
-                      disabled={draftSendingId === activeId || isDraftFinalized(activeId!)}
-                      className="flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg transition-all border border-blue-500/70 bg-black/40 text-white hover:bg-blue-500/10 hover:border-blue-400 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-black/40"
-                    >
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                        <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
-                        <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
-                      </svg>
-                      Edit
-                    </button>
-                    <button
-                      onClick={() => cancelDraft(activeId!)}
-                      disabled={draftSendingId === activeId || isDraftFinalized(activeId!)}
-                      className="flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg transition-all border border-red-500/70 bg-black/40 text-white hover:bg-red-500/10 hover:border-red-400 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-black/40"
-                    >
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                        <line x1="18" y1="6" x2="6" y2="18" />
-                        <line x1="6" y1="6" x2="18" y2="18" />
-                      </svg>
-                      Cancel
-                    </button>
-                  </div>
-                </div>
                 ) : msg.content ? (
-                <div className="max-w-[92%] sm:max-w-3xl">
-                  <div className="rounded-2xl rounded-tl-sm px-3 sm:px-4 py-2 sm:py-3 text-xs sm:text-sm bg-white/5 border border-white/10 text-white/85">
-                    <ReactMarkdown
-                      remarkPlugins={[remarkGfm]}
-                      components={{
-                        table: ({ children }) => (
-                          <div className="overflow-x-auto my-2 sm:my-3 rounded-lg border border-white/10 -mx-1">
-                            <table className="w-full border-collapse" style={{ fontSize: "inherit" }}>{children}</table>
-                          </div>
-                        ),
-                        thead: ({ children }) => <thead className="bg-white/5 border-b border-white/15">{children}</thead>,
-                        tbody: ({ children }) => <tbody className="divide-y divide-white/8">{children}</tbody>,
-                        tr: ({ children }) => <tr className="hover:bg-white/5 transition-colors">{children}</tr>,
-                        th: ({ children }) => (
-                          <th className="text-left px-2 sm:px-4 py-1.5 sm:py-2.5 font-semibold text-white uppercase tracking-wide whitespace-nowrap" style={{ fontSize: "0.65rem" }}>
-                            {children}
-                          </th>
-                        ),
-                        td: ({ children }) => (
-                          <td className="px-2 sm:px-4 py-1.5 sm:py-2.5 text-white/70 whitespace-nowrap" style={{ fontSize: "0.7rem" }}>
-                            {children}
-                          </td>
-                        ),
-                        strong: ({ children }) => <strong className="font-semibold text-white">{children}</strong>,
-                        h1: ({ children }) => <h1 className="text-sm sm:text-base font-bold text-white mt-3 sm:mt-4 mb-1.5 sm:mb-2">{children}</h1>,
-                        h2: ({ children }) => <h2 className="text-xs sm:text-sm font-bold text-white mt-2 sm:mt-3 mb-1 sm:mb-1.5">{children}</h2>,
-                        h3: ({ children }) => <h3 className="text-xs sm:text-sm font-semibold text-white/90 mt-2 mb-1">{children}</h3>,
-                        ul: ({ children }) => <ul className="list-disc list-inside space-y-1 my-1.5 sm:my-2 text-white/75">{children}</ul>,
-                        ol: ({ children }) => <ol className="list-decimal list-inside space-y-1 my-1.5 sm:my-2 text-white/75">{children}</ol>,
-                        li: ({ children }) => <li className="leading-relaxed">{children}</li>,
-                        code: ({ inline, children }: { inline?: boolean; children?: React.ReactNode }) =>
-                          inline ? (
-                            <code className="bg-white/10 rounded px-1 py-0.5 font-mono text-white/90" style={{ fontSize: "0.7rem" }}>{children}</code>
-                          ) : (
-                            <pre className="bg-white/5 border border-white/10 rounded-lg p-2 sm:p-3 my-2 overflow-x-auto">
-                              <code className="font-mono text-white/80" style={{ fontSize: "0.65rem" }}>{children}</code>
-                            </pre>
+                  <div className="max-w-[92%] sm:max-w-3xl">
+                    <div className="rounded-2xl rounded-tl-sm px-3 sm:px-4 py-2 sm:py-3 text-xs sm:text-sm bg-white/5 border border-white/10 text-white/85">
+                      <ReactMarkdown
+                        remarkPlugins={[remarkGfm]}
+                        components={{
+                          table: ({ children }) => (
+                            <div className="overflow-x-auto my-2 sm:my-3 rounded-lg border border-white/10 -mx-1">
+                              <table className="w-full border-collapse" style={{ fontSize: "inherit" }}>{children}</table>
+                            </div>
                           ),
-                        a: ({ href, children }) => (
-                          <a
-                            href={href}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="font-semibold underline underline-offset-2 text-blue-400 hover:text-blue-300 transition-colors"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              if (href) {
-                                e.preventDefault();
-                                window.open(href, '_blank', 'noopener,noreferrer');
-                              }
-                            }}
-                          >
-                            {children}
-                          </a>
-                        ),
-                        p: ({ children }) => <div className="leading-relaxed mb-1.5 sm:mb-2 last:mb-0">{children}</div>,
-                        hr: () => <hr className="border-white/10 my-2 sm:my-3" />,
-                        blockquote: ({ children }) => (
-                          <blockquote className="border-l-2 border-white/30 pl-3 my-2 text-white/50 italic">{children}</blockquote>
-                        ),
-                      }}
-                    >
-                      {normalizePdfLinks(msg.content, API)}
-                    </ReactMarkdown>
-                  </div>
+                          thead: ({ children }) => <thead className="bg-white/5 border-b border-white/15">{children}</thead>,
+                          tbody: ({ children }) => <tbody className="divide-y divide-white/8">{children}</tbody>,
+                          tr: ({ children }) => <tr className="hover:bg-white/5 transition-colors">{children}</tr>,
+                          th: ({ children }) => (
+                            <th className="text-left px-2 sm:px-4 py-1.5 sm:py-2.5 font-semibold text-white uppercase tracking-wide whitespace-nowrap" style={{ fontSize: "0.65rem" }}>
+                              {children}
+                            </th>
+                          ),
+                          td: ({ children }) => (
+                            <td className="px-2 sm:px-4 py-1.5 sm:py-2.5 text-white/70 whitespace-nowrap" style={{ fontSize: "0.7rem" }}>
+                              {children}
+                            </td>
+                          ),
+                          strong: ({ children }) => <strong className="font-semibold text-white">{children}</strong>,
+                          h1: ({ children }) => <h1 className="text-sm sm:text-base font-bold text-white mt-3 sm:mt-4 mb-1.5 sm:mb-2">{children}</h1>,
+                          h2: ({ children }) => <h2 className="text-xs sm:text-sm font-bold text-white mt-2 sm:mt-3 mb-1 sm:mb-1.5">{children}</h2>,
+                          h3: ({ children }) => <h3 className="text-xs sm:text-sm font-semibold text-white/90 mt-2 mb-1">{children}</h3>,
+                          ul: ({ children }) => <ul className="list-disc list-inside space-y-1 my-1.5 sm:my-2 text-white/75">{children}</ul>,
+                          ol: ({ children }) => <ol className="list-decimal list-inside space-y-1 my-1.5 sm:my-2 text-white/75">{children}</ol>,
+                          li: ({ children }) => <li className="leading-relaxed">{children}</li>,
+                          code: ({ inline, children }: { inline?: boolean; children?: React.ReactNode }) =>
+                            inline ? (
+                              <code className="bg-white/10 rounded px-1 py-0.5 font-mono text-white/90" style={{ fontSize: "0.7rem" }}>{children}</code>
+                            ) : (
+                              <pre className="bg-white/5 border border-white/10 rounded-lg p-2 sm:p-3 my-2 overflow-x-auto">
+                                <code className="font-mono text-white/80" style={{ fontSize: "0.65rem" }}>{children}</code>
+                              </pre>
+                            ),
+                          a: ({ href, children }) => (
+                            <a
+                              href={href}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="font-semibold underline underline-offset-2 text-blue-400 hover:text-blue-300 transition-colors"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (href) {
+                                  e.preventDefault();
+                                  window.open(href, '_blank', 'noopener,noreferrer');
+                                }
+                              }}
+                            >
+                              {children}
+                            </a>
+                          ),
+                          p: ({ children }) => <div className="leading-relaxed mb-1.5 sm:mb-2 last:mb-0">{children}</div>,
+                          hr: () => <hr className="border-white/10 my-2 sm:my-3" />,
+                          blockquote: ({ children }) => (
+                            <blockquote className="border-l-2 border-white/30 pl-3 my-2 text-white/50 italic">{children}</blockquote>
+                          ),
+                        }}
+                      >
+                        {normalizePdfLinks(msg.content, API)}
+                      </ReactMarkdown>
+                    </div>
 
-                  {/* ── NEW: Retry button — only on last assistant message when not loading ── */}
-                  {!loading && i === activeConv.messages.length - 1 && msg.role === "assistant" && (
-                    <button
-                      onClick={retryLastResponse}
-                      className="mt-1.5 flex items-center gap-1 text-xs text-white/70 hover:text-white transition-colors px-1"
-                      title="Retry response"
-                    >
-                      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                        <polyline points="1 4 1 10 7 10" />
-                        <path d="M3.51 15a9 9 0 1 0 .49-4" />
-                      </svg>
-                      Retry
-                    </button>
-                  )}
-                </div>
+                    {/* ── NEW: Retry button — only on last assistant message when not loading ── */}
+                    {!loading && i === activeConv.messages.length - 1 && msg.role === "assistant" && (
+                      <button
+                        onClick={retryLastResponse}
+                        className="mt-1.5 flex items-center gap-1 text-xs text-white/70 hover:text-white transition-colors px-1"
+                        title="Retry response"
+                      >
+                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                          <polyline points="1 4 1 10 7 10" />
+                          <path d="M3.51 15a9 9 0 1 0 .49-4" />
+                        </svg>
+                        Retry
+                      </button>
+                    )}
+                  </div>
                 ) : null}
 
                 {msg.role === "user" && editingMsgIdx !== i && (
@@ -1842,7 +1858,7 @@ export default function Home() {
         {/* Input bar */}
         <div className="p-3 sm:p-4 border-t border-white/10">
           <div className="flex flex-col gap-2 bg-white/5 border border-white/10 rounded-2xl px-3 sm:px-4 py-2.5 sm:py-3 focus-within:border-white/30 transition-colors">
-            {selectedAgent === "sales_tax" ? (
+                        {selectedAgent === "sales_tax" ? (
               <div className="flex gap-1.5 flex-wrap">
                 <button
                   onClick={() => setSelectedTool((prev) => (prev === "find" ? null : "find"))}
@@ -1869,6 +1885,22 @@ export default function Home() {
                     <polyline points="22,6 12,13 2,6" />
                   </svg>
                   Email Invoices
+                </button>
+              </div>
+            ) : selectedAgent === "material_availability" ? (
+              <div className="flex gap-1.5 flex-wrap">
+                <button
+                  onClick={() => setSelectedTool((prev) => (prev === "email" ? null : "email"))}
+                  className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-xs border transition-all ${selectedTool === "email"
+                    ? "bg-white text-black border-white font-medium"
+                    : "bg-white/5 text-white/50 border-white/10 hover:border-white/25"
+                    }`}
+                >
+                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z" />
+                    <polyline points="22,6 12,13 2,6" />
+                  </svg>
+                  Email
                 </button>
               </div>
             ) : (

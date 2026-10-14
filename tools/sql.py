@@ -1011,3 +1011,194 @@ def get_sale_orders_p3_grand_total() -> dict:
         "SELECT * FROM sale_orders_p3 WHERE row_type = 'grand_total' LIMIT 1"
     )
     return rows[0] if rows else {}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# ── Material Availability PT 1 ───────────────────────
+# ─────────────────────────────────────────────────────────────────────────────
+# The item_list table is now in Postgres with item_code padded to 9 digits.
+# Join chain:
+#   product_bom.mat_code → item_list.item_code  (get micron + density → GSM)
+#   product_bom.mat_code → stock_p1.item_code   (get closing stock qty)
+
+
+MATERIAL_AVAILABILITY_SCHEMA = """
+Tables used by the material availability agent:
+
+product_bom — maps each finished product to its required raw materials (BOM)
+  product_code   TEXT   — 11-digit finished product code  e.g. "95000100001"
+  product_name   TEXT   — finished product name           e.g. "CAPPY PULPY ORANGE 1ltr (New)"
+  mat_code       TEXT   — 9-digit raw material code       e.g. "002012644"
+  material_name  TEXT   — raw material name               e.g. "SPET-50u-875mm"
+  layer_type     TEXT   — "Printing", "Lamination 1", "Lamination 2", "Lamination 3"
+  status         TEXT   — "A" (active) or "U"
+
+item_list — raw material master (micron + density for GSM calculation)
+  item_code      TEXT   — 9-digit code (matches product_bom.mat_code and stock_p1.item_code)
+  item_name      TEXT   — material name
+  micron         FLOAT
+  density        FLOAT
+  item_group     TEXT
+  sub_category   TEXT
+
+stock_p1 — current Item Trial Balance for Plant 1
+  item_code      TEXT   — 9-digit code
+  closing        FLOAT  — current available stock in Kgs (SUM per item_code)
+  row_type       TEXT   — filter to 'item' only
+
+product_list — finished product master
+  product_code   TEXT   — 11-digit code
+  product_name   TEXT
+  client_code    TEXT
+  in_active      BOOL
+
+GSM formula:
+  gsm_per_material  = micron × density
+  total_gsm         = SUM(gsm) across all materials for the product
+  required_kg       = (gsm_per_material / total_gsm) × order_qty_kg
+
+Sufficiency: closing_stock_kg >= required_kg
+"""
+
+
+def get_materials_for_product(engine, product_name_or_code: str):
+    """
+    Returns BOM rows with current stock for a product.
+    """
+    from sqlalchemy import text
+
+    is_code = product_name_or_code.strip().isdigit()
+    if is_code:
+        where = "b.product_code = :val"
+        param = product_name_or_code.strip().zfill(11)
+    else:
+        where = "b.product_name ILIKE :val"
+        param = f"%{product_name_or_code.strip()}%"
+
+    sql = text(f"""
+        SELECT
+            b.product_code,
+            b.product_name,
+            b.mat_code,
+            b.material_name,
+            b.layer_type,
+            b.type_2,
+            COALESCE(il.micron, 0)   AS micron,
+            COALESCE(il.density, 0)  AS density,
+            COALESCE(SUM(CASE WHEN s.row_type = 'item' THEN s.closing ELSE 0 END), 0)
+                AS closing_stock_kg
+        FROM product_bom b
+        LEFT JOIN item_list il
+            ON il.item_code = b.mat_code
+        LEFT JOIN stock_p1 s
+            ON s.item_code = b.mat_code
+           AND s.row_type = 'item'
+        WHERE {where}
+        GROUP BY
+            b.product_code, b.product_name, b.mat_code, b.material_name,
+            b.layer_type, b.type_2, il.micron, il.density
+        ORDER BY b.product_code, b.layer_type
+    """)
+
+    with engine.connect() as conn:
+        rows = conn.execute(sql, {"val": param}).fetchall()
+
+    return [dict(r._mapping) for r in rows]
+
+
+def fuzzy_search_products(engine, query: str):
+    """
+    pg_trgm fuzzy search on product_bom.product_name. Returns top 10 matches.
+    """
+    from sqlalchemy import text
+
+    sql = text("""
+        SELECT DISTINCT product_code, product_name,
+               similarity(product_name, :q) AS score
+        FROM product_bom
+        WHERE similarity(product_name, :q) > 0.1
+           OR product_name ILIKE :like
+        ORDER BY score DESC
+        LIMIT 10
+    """)
+
+    with engine.connect() as conn:
+        rows = conn.execute(sql, {"q": query, "like": f"%{query}%"}).fetchall()
+
+    return [dict(r._mapping) for r in rows]
+
+
+def check_material_availability(engine, product_name_or_code: str, order_qty_kg: float = None):
+    """
+    Main availability check with GSM-based kg calculation.
+
+    Formula (from Printech standard):
+        GSM        = micron × density          (per material)
+        total_GSM  = sum of all material GSMs  (for this product)
+        required_kg = (material_GSM / total_GSM) × order_qty_kg
+
+    Returns dict with per-material breakdown and overall pass/fail.
+    """
+    rows = get_materials_for_product(engine, product_name_or_code)
+
+    if not rows:
+        return None
+
+    product_code = rows[0]["product_code"]
+    product_name = rows[0]["product_name"]
+
+    # ── GSM calculation ───────────────────────────────────────────────────
+    for m in rows:
+        m["gsm"] = float(m["micron"] or 0) * float(m["density"] or 0)
+
+    total_gsm = sum(m["gsm"] for m in rows)
+
+    # ── Per-material sufficiency ──────────────────────────────────────────
+    missing, insufficient, mat_list = [], [], []
+
+    for m in rows:
+        stock = float(m["closing_stock_kg"] or 0)
+        gsm_ratio = (m["gsm"] / total_gsm) if total_gsm > 0 else 0
+
+        if order_qty_kg:
+            required_kg = round(gsm_ratio * order_qty_kg, 2)
+            sufficient  = stock >= required_kg
+        else:
+            required_kg = None
+            sufficient  = stock > 0
+
+        if stock <= 0:
+            missing.append(m["material_name"])
+        elif order_qty_kg and not sufficient:
+            insufficient.append({
+                "material":  m["material_name"],
+                "required":  required_kg,
+                "available": round(stock, 2),
+                "shortfall": round(required_kg - stock, 2),
+            })
+
+        mat_list.append({
+            "mat_code":         m["mat_code"],
+            "material_name":    m["material_name"],
+            "layer_type":       m["layer_type"],
+            "type_2":           m.get("type_2"),
+            "micron":           float(m["micron"] or 0),
+            "density":          float(m["density"] or 0),
+            "gsm":              round(m["gsm"], 4),
+            "gsm_ratio":        round(gsm_ratio, 4),
+            "required_kg":      required_kg,
+            "closing_stock_kg": round(stock, 2),
+            "sufficient":       sufficient,
+        })
+
+    all_ok = len(missing) == 0 and len(insufficient) == 0
+
+    return {
+        "product_code":            product_code,
+        "product_name":            product_name,
+        "order_qty_kg":            order_qty_kg,
+        "total_gsm":               round(total_gsm, 4),
+        "materials":               mat_list,
+        "all_materials_available": all_ok,
+        "missing_materials":       missing,
+        "insufficient_materials":  insufficient,
+    }
