@@ -215,10 +215,10 @@ def build_tools(session_key: str):
 
     @tool
     def draft_email(
-        to: str,
+        to_emails: str,
+        cc_emails: str,
         subject: str,
         body: str,
-        cc: str = "",
     ) -> str:
         """
         Draft an email with the material availability check results.
@@ -226,20 +226,30 @@ def build_tools(session_key: str):
         NEVER send automatically — only draft. User confirms via Send button.
 
         Args:
-            to: recipient email address
+            to_emails: comma-separated recipient email address(es)
+            cc_emails: comma-separated CC email address(es), empty string if none
             subject: email subject
             body: email body — include the full availability check result here
-            cc: optional CC email address
         """
-        result = save_draft(
+        import re
+
+        def _clean(e):
+            m = re.search(r'[\w.+-]+@[\w.-]+\.\w+', e)
+            return m.group(0) if m else e.strip()
+
+        to_list = [_clean(e) for e in to_emails.split(",") if e.strip()]
+        cc_list = [_clean(e) for e in cc_emails.split(",") if e.strip()]
+
+        save_draft(
             session_key=session_key,
-            to=to,
+            to_emails=to_list,
+            cc_emails=cc_list,
             subject=subject,
             body=body,
-            cc=cc,
-            attachment=None,
+            filepath=None,
+            filename=None,
         )
-        return format_draft_display(result)
+        return format_draft_display(session_key)
 
     return [search_product, check_availability, get_product_bom, draft_email]
 
