@@ -1190,13 +1190,9 @@ def check_material_availability(engine, product_name_or_code: str, order_qty_kg:
     }
 
 def find_substitute_materials(engine, material_name: str, mat_code: str):
-    """
-    Find substitute raw materials within 5% of the original's micron and width (cwc_size).
-    Looks up the original material in item_list, then finds alternatives in stock.
-    """
     from sqlalchemy import text
 
-    # First get the original material's micron and width
+    # Get original material specs
     sql_original = text("""
         SELECT micron, cwc_size, item_group
         FROM item_list
@@ -1211,17 +1207,73 @@ def find_substitute_materials(engine, material_name: str, mat_code: str):
         return None, []
 
     orig = dict(orig._mapping)
-    micron = float(orig["micron"] or 0)
-    width  = float(orig["cwc_size"] or 0)
+    micron     = float(orig["micron"] or 0)
+    width      = float(orig["cwc_size"] or 0)
+    item_group = orig["item_group"]
 
     if micron == 0 or width == 0:
         return orig, []
 
-    micron_min = micron * 0.95
-    micron_max = micron * 1.05
-    width_min  = width  * 0.95
-    width_max  = width  * 1.05
+    # Find nearest micron below and above (same item_group)
+    sql_microns = text("""
+        SELECT DISTINCT micron FROM item_list
+        WHERE item_group = :item_group
+          AND micron > 0
+          AND item_code != :original_code
+        ORDER BY micron
+    """)
 
+    with engine.connect() as conn:
+        all_microns = [
+            float(r[0]) for r in
+            conn.execute(sql_microns, {
+                "item_group": item_group,
+                "original_code": mat_code
+            }).fetchall()
+        ]
+
+    below_microns = [m for m in all_microns if m <= micron]
+    above_microns = [m for m in all_microns if m >  micron]
+
+    nearest_micron_below = below_microns[-1] if below_microns else None
+    nearest_micron_above = above_microns[0]  if above_microns else None
+
+    # Build micron filter — include exact, nearest below, nearest above
+    candidate_microns = {micron}
+    if nearest_micron_below: candidate_microns.add(nearest_micron_below)
+    if nearest_micron_above: candidate_microns.add(nearest_micron_above)
+
+    # Find nearest width below and above within those microns
+    sql_widths = text("""
+        SELECT DISTINCT cwc_size FROM item_list
+        WHERE item_group = :item_group
+          AND micron = ANY(:microns)
+          AND cwc_size > 0
+          AND item_code != :original_code
+        ORDER BY cwc_size
+    """)
+
+    with engine.connect() as conn:
+        all_widths = [
+            float(r[0]) for r in
+            conn.execute(sql_widths, {
+                "item_group":    item_group,
+                "microns":       list(candidate_microns),
+                "original_code": mat_code,
+            }).fetchall()
+        ]
+
+    below_widths = [w for w in all_widths if w <= width]
+    above_widths = [w for w in all_widths if w >  width]
+
+    nearest_width_below = below_widths[-1] if below_widths else None
+    nearest_width_above = above_widths[0]  if above_widths else None
+
+    candidate_widths = {width}
+    if nearest_width_below: candidate_widths.add(nearest_width_below)
+    if nearest_width_above: candidate_widths.add(nearest_width_above)
+
+    # Fetch matching materials with stock
     sql_subs = text("""
         SELECT
             il.item_code,
@@ -1235,21 +1287,28 @@ def find_substitute_materials(engine, material_name: str, mat_code: str):
         LEFT JOIN stock_p1 s
             ON s.item_code = il.item_code
            AND s.row_type = 'item'
-        WHERE il.micron  BETWEEN :mic_min AND :mic_max
-          AND il.cwc_size BETWEEN :w_min   AND :w_max
-          AND il.item_code != :original_code
-          AND il.micron  > 0
-          AND il.cwc_size > 0
+        WHERE il.item_group  = :item_group
+          AND il.micron      = ANY(:microns)
+          AND il.cwc_size    = ANY(:widths)
+          AND il.item_code  != :original_code
+          AND il.micron      > 0
+          AND il.cwc_size    > 0
         GROUP BY il.item_code, il.item_name, il.micron, il.cwc_size, il.item_group
-        ORDER BY stock_kg DESC
+        ORDER BY
+            ABS(il.micron   - :micron) ASC,
+            ABS(il.cwc_size - :width)  ASC,
+            stock_kg DESC
         LIMIT 10
     """)
 
     with engine.connect() as conn:
         rows = conn.execute(sql_subs, {
-            "mic_min": micron_min, "mic_max": micron_max,
-            "w_min":   width_min,  "w_max":   width_max,
+            "item_group":    item_group,
+            "microns":       list(candidate_microns),
+            "widths":        list(candidate_widths),
             "original_code": mat_code,
+            "micron":        micron,
+            "width":         width,
         }).fetchall()
 
     return orig, [dict(r._mapping) for r in rows]
