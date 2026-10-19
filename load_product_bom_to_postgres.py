@@ -113,6 +113,7 @@ def load_product_bom(file_path: str):
         elif "type 2" in h:                 COL["type_2"] = i
         elif "micron" in h:    COL["micron"] = i
         elif "density" in h:   COL["density"] = i
+        elif "width" in h:     COL["width"] = i
 
     # Fallback positions based on sample layout
     FALLBACK = {
@@ -127,6 +128,7 @@ def load_product_bom(file_path: str):
         "type_2":           11,
         "micron":  12,
         "density": 13,
+        "width": 15,   # column P in the file — adjust index if needed
     }
     for k, v in FALLBACK.items():
         if k not in COL:
@@ -190,6 +192,7 @@ def load_product_bom(file_path: str):
             "unit":           get_col(vals, "unit"),
             "micron":  _to_num(get_col(vals, "micron")),
             "density": _to_num(get_col(vals, "density")),
+            "width": _to_num(get_col(vals, "width")),
         }
         records.append(rec)
         parsed += 1

@@ -1192,11 +1192,13 @@ def check_material_availability(engine, product_name_or_code: str, order_qty_kg:
 def find_substitute_materials(engine, material_name: str, mat_code: str):
     from sqlalchemy import text
 
-    # Get original material specs
+    # Step 1 — get original's micron and width from product_bom
     sql_original = text("""
-        SELECT micron, cwc_size, item_group
-        FROM item_list
-        WHERE item_code = :code
+        SELECT micron, width
+        FROM product_bom
+        WHERE mat_code = :code
+          AND micron > 0
+          AND width  > 0
         LIMIT 1
     """)
 
@@ -1206,20 +1208,26 @@ def find_substitute_materials(engine, material_name: str, mat_code: str):
     if not orig:
         return None, []
 
-    orig = dict(orig._mapping)
-    micron     = float(orig["micron"] or 0)
-    width      = float(orig["cwc_size"] or 0)
-    item_group = orig["item_group"]
+    orig      = dict(orig._mapping)
+    micron    = float(orig["micron"] or 0)
+    width     = float(orig["width"]  or 0)
 
     if micron == 0 or width == 0:
         return orig, []
 
-    # Find nearest micron below and above (same item_group)
+    # Step 2 — extract material prefix (e.g. "PE" from "PE-50U-1020MM")
+    # Take everything before the first hyphen-number pattern
+    import re
+    prefix_match = re.match(r'^([A-Za-z.]+)', material_name.strip())
+    prefix = prefix_match.group(1) if prefix_match else material_name[:4]
+
+    # Step 3 — find nearest microns in product_bom for same prefix
     sql_microns = text("""
-        SELECT DISTINCT micron FROM item_list
-        WHERE item_group = :item_group
+        SELECT DISTINCT micron
+        FROM product_bom
+        WHERE material_name ILIKE :prefix
+          AND mat_code != :original_code
           AND micron > 0
-          AND item_code != :original_code
         ORDER BY micron
     """)
 
@@ -1227,8 +1235,8 @@ def find_substitute_materials(engine, material_name: str, mat_code: str):
         all_microns = [
             float(r[0]) for r in
             conn.execute(sql_microns, {
-                "item_group": item_group,
-                "original_code": mat_code
+                "prefix":        f"{prefix}%",
+                "original_code": mat_code,
             }).fetchall()
         ]
 
@@ -1238,28 +1246,28 @@ def find_substitute_materials(engine, material_name: str, mat_code: str):
     nearest_micron_below = below_microns[-1] if below_microns else None
     nearest_micron_above = above_microns[0]  if above_microns else None
 
-    # Build micron filter — include exact, nearest below, nearest above
     candidate_microns = {micron}
     if nearest_micron_below: candidate_microns.add(nearest_micron_below)
     if nearest_micron_above: candidate_microns.add(nearest_micron_above)
 
-    # Find nearest width below and above within those microns
+    # Step 4 — find nearest widths for those microns
     sql_widths = text("""
-        SELECT DISTINCT cwc_size FROM item_list
-        WHERE item_group = :item_group
+        SELECT DISTINCT width
+        FROM product_bom
+        WHERE material_name ILIKE :prefix
+          AND mat_code != :original_code
           AND micron = ANY(:microns)
-          AND cwc_size > 0
-          AND item_code != :original_code
-        ORDER BY cwc_size
+          AND width > 0
+        ORDER BY width
     """)
 
     with engine.connect() as conn:
         all_widths = [
             float(r[0]) for r in
             conn.execute(sql_widths, {
-                "item_group":    item_group,
-                "microns":       list(candidate_microns),
+                "prefix":        f"{prefix}%",
                 "original_code": mat_code,
+                "microns":       list(candidate_microns),
             }).fetchall()
         ]
 
@@ -1273,40 +1281,39 @@ def find_substitute_materials(engine, material_name: str, mat_code: str):
     if nearest_width_below: candidate_widths.add(nearest_width_below)
     if nearest_width_above: candidate_widths.add(nearest_width_above)
 
-    # Fetch matching materials with stock
+    # Step 5 — fetch distinct materials with stock
     sql_subs = text("""
         SELECT
-            il.item_code,
-            il.item_name,
-            il.micron,
-            il.cwc_size   AS width,
-            il.item_group,
+            b.mat_code,
+            b.material_name,
+            b.micron,
+            b.width,
             COALESCE(SUM(CASE WHEN s.row_type = 'item' THEN s.closing ELSE 0 END), 0)
                 AS stock_kg
-        FROM item_list il
+        FROM product_bom b
         LEFT JOIN stock_p1 s
-            ON s.item_code = il.item_code
+            ON s.item_code = b.mat_code
            AND s.row_type = 'item'
-        WHERE il.item_group  = :item_group
-          AND il.micron      = ANY(:microns)
-          AND il.cwc_size    = ANY(:widths)
-          AND il.item_code  != :original_code
-          AND il.micron      > 0
-          AND il.cwc_size    > 0
-        GROUP BY il.item_code, il.item_name, il.micron, il.cwc_size, il.item_group
+        WHERE b.material_name ILIKE :prefix
+          AND b.mat_code  != :original_code
+          AND b.micron     = ANY(:microns)
+          AND b.width      = ANY(:widths)
+          AND b.micron     > 0
+          AND b.width      > 0
+        GROUP BY b.mat_code, b.material_name, b.micron, b.width
         ORDER BY
-            ABS(il.micron   - :micron) ASC,
-            ABS(il.cwc_size - :width)  ASC,
+            ABS(b.micron - :micron) ASC,
+            ABS(b.width  - :width)  ASC,
             stock_kg DESC
         LIMIT 10
     """)
 
     with engine.connect() as conn:
         rows = conn.execute(sql_subs, {
-            "item_group":    item_group,
+            "prefix":        f"{prefix}%",
+            "original_code": mat_code,
             "microns":       list(candidate_microns),
             "widths":        list(candidate_widths),
-            "original_code": mat_code,
             "micron":        micron,
             "width":         width,
         }).fetchall()
