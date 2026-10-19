@@ -1277,6 +1277,15 @@ export default function Home() {
                           </div>
                         </div>
                       )}
+                      {user?.agents?.includes("material_availability") && dataStatus.material_availability && (
+                        <div className="flex items-start gap-2">
+                          <span className="w-1.5 h-1.5 rounded-full bg-teal-400 shrink-0 mt-1" />
+                          <div>
+                            <p className="text-xs text-white/50 leading-none mb-0.5">Material Availability</p>
+                            <p className="text-xs text-white font-medium">{formatTimestamp(dataStatus.material_availability)}</p>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}
@@ -1858,7 +1867,7 @@ export default function Home() {
         {/* Input bar */}
         <div className="p-3 sm:p-4 border-t border-white/10">
           <div className="flex flex-col gap-2 bg-white/5 border border-white/10 rounded-2xl px-3 sm:px-4 py-2.5 sm:py-3 focus-within:border-white/30 transition-colors">
-                        {selectedAgent === "sales_tax" ? (
+            {selectedAgent === "sales_tax" ? (
               <div className="flex gap-1.5 flex-wrap">
                 <button
                   onClick={() => setSelectedTool((prev) => (prev === "find" ? null : "find"))}

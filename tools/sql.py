@@ -1015,41 +1015,29 @@ def get_sale_orders_p3_grand_total() -> dict:
 # ─────────────────────────────────────────────────────────────────────────────
 # ── Material Availability PT 1 ───────────────────────
 # ─────────────────────────────────────────────────────────────────────────────
-# The item_list table is now in Postgres with item_code padded to 9 digits.
-# Join chain:
-#   product_bom.mat_code → item_list.item_code  (get micron + density → GSM)
-#   product_bom.mat_code → stock_p1.item_code   (get closing stock qty)
-
-
 MATERIAL_AVAILABILITY_SCHEMA = """
 Tables used by the material availability agent:
 
-product_bom — maps each finished product to its required raw materials (BOM)
+product_bom — maps each finished product to its required raw materials (BOM), includes micron and density directly
   product_code   TEXT   — 11-digit finished product code  e.g. "95000100001"
   product_name   TEXT   — finished product name           e.g. "CAPPY PULPY ORANGE 1ltr (New)"
-  mat_code       TEXT   — 9-digit raw material code       e.g. "002012644"
+  mat_code       TEXT   — 9-digit raw material code       e.g. "002012644"  (matches stock_p1.item_code)
   material_name  TEXT   — raw material name               e.g. "SPET-50u-875mm"
   layer_type     TEXT   — "Printing", "Lamination 1", "Lamination 2", "Lamination 3"
+  type_2         TEXT   — "Surface" or "Reverse"
   status         TEXT   — "A" (active) or "U"
-
-item_list — raw material master (micron + density for GSM calculation)
-  item_code      TEXT   — 9-digit code (matches product_bom.mat_code and stock_p1.item_code)
-  item_name      TEXT   — material name
-  micron         FLOAT
-  density        FLOAT
-  item_group     TEXT
-  sub_category   TEXT
+  micron         FLOAT  — film thickness in microns (from BOM file directly)
+  density        FLOAT  — film density (from BOM file directly)
 
 stock_p1 — current Item Trial Balance for Plant 1
-  item_code      TEXT   — 9-digit code
-  closing        FLOAT  — current available stock in Kgs (SUM per item_code)
+  item_code      TEXT   — 9-digit code (matches product_bom.mat_code)
+  closing        FLOAT  — current available stock in Kgs
   row_type       TEXT   — filter to 'item' only
 
-product_list — finished product master
-  product_code   TEXT   — 11-digit code
-  product_name   TEXT
-  client_code    TEXT
-  in_active      BOOL
+Join pattern:
+  product_bom.mat_code = stock_p1.item_code
+  micron and density come from product_bom directly — no item_list join needed
+  Available stock = SUM(stock_p1.closing) grouped by item_code where row_type = 'item'
 
 GSM formula:
   gsm_per_material  = micron × density
@@ -1082,20 +1070,18 @@ def get_materials_for_product(engine, product_name_or_code: str):
             b.material_name,
             b.layer_type,
             b.type_2,
-            COALESCE(il.micron, 0)   AS micron,
-            COALESCE(il.density, 0)  AS density,
+            COALESCE(b.micron, 0)   AS micron,
+            COALESCE(b.density, 0)  AS density,
             COALESCE(SUM(CASE WHEN s.row_type = 'item' THEN s.closing ELSE 0 END), 0)
                 AS closing_stock_kg
         FROM product_bom b
-        LEFT JOIN item_list il
-            ON il.item_code = b.mat_code
         LEFT JOIN stock_p1 s
             ON s.item_code = b.mat_code
-           AND s.row_type = 'item'
+        AND s.row_type = 'item'
         WHERE {where}
         GROUP BY
             b.product_code, b.product_name, b.mat_code, b.material_name,
-            b.layer_type, b.type_2, il.micron, il.density
+            b.layer_type, b.type_2, b.micron, b.density
         ORDER BY b.product_code, b.layer_type
     """)
 

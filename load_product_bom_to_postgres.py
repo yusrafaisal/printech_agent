@@ -103,6 +103,8 @@ def load_product_bom(file_path: str):
         elif "material" in h and "mat" not in h:  COL["material_name"] = i
         elif h == "type" or h == "type 1":  COL["layer_type"] = i
         elif "type 2" in h:                 COL["type_2"] = i
+        elif "micron" in h:    COL["micron"] = i
+        elif "density" in h:   COL["density"] = i
 
     # Fallback positions based on sample layout
     FALLBACK = {
@@ -115,6 +117,8 @@ def load_product_bom(file_path: str):
         "material_name":    9,
         "layer_type":       10,
         "type_2":           11,
+        "micron":  12,
+        "density": 13,
     }
     for k, v in FALLBACK.items():
         if k not in COL:
@@ -176,6 +180,8 @@ def load_product_bom(file_path: str):
             "type_2":         get_col(vals, "type_2"),       # Surface / Reverse
             "status":         get_col(vals, "status"),       # A / U
             "unit":           get_col(vals, "unit"),
+            "micron":  _to_num(get_col(vals, "micron")),
+            "density": _to_num(get_col(vals, "density")),
         }
         records.append(rec)
         parsed += 1
