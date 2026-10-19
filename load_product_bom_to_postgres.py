@@ -40,6 +40,14 @@ SKIP_KEYWORDS = [
     "s.t. %", "status", "u / s", "gravure", "laminated", "duplex",
 ]
 
+def _to_num(v):
+    if v is None:
+        return None
+    v = str(v).replace(",", "").strip()
+    try:
+        return float(v)
+    except Exception:
+        return None
 
 def _clean_code(v):
     """Strip whitespace, return None if empty."""
