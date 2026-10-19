@@ -11,6 +11,7 @@ from tools.sql import (
     get_materials_for_product,
     fuzzy_search_products,
     check_material_availability,
+    find_substitute_materials, 
     MATERIAL_AVAILABILITY_SCHEMA,
 )
 from tools.email import save_draft, format_draft_display
@@ -63,6 +64,11 @@ E) User wants to email the results
 
 F) User confirms a specific product from a list you showed
    → Proceed directly to check_availability or get_product_bom — do NOT call search_product again
+
+G) A material is out of stock / insufficient and user wants alternatives
+   → Call find_substitutes(material_name, mat_code) for that specific material
+   → Also proactively suggest this after any check_availability that shows ❌ OUT OF STOCK:
+      "Would you like me to find substitute materials for [out of stock material]?"
 
 MULTIPLE MATCH EXAMPLE:
 User: "materials for sooper"
@@ -271,8 +277,59 @@ def build_tools(session_key: str):
             filename=None,
         )
         return format_draft_display(session_key)
+    @tool
+    def find_substitutes(material_name: str, mat_code: str) -> str:
+        """
+        Find substitute raw materials for an out-of-stock or insufficient material.
+        Searches for materials with micron and width within 5% of the original.
+        Use when a material is out of stock and user wants alternatives.
 
-    return [search_product, check_availability, get_product_bom, draft_email]
+        Args:
+            material_name: name of the out-of-stock material e.g. "PE-50U-1020MM"
+            mat_code: 9-digit code of the out-of-stock material e.g. "002023449"
+        """
+        from database import get_engine
+        engine = get_engine()
+
+        original, subs = find_substitute_materials(engine, material_name, mat_code)
+
+        if original is None:
+            return f"Could not find specs for '{material_name}' (code: {mat_code}) in item_list."
+
+        micron = original["micron"]
+        width  = original["cwc_size"]
+
+        lines = [
+            f"Substitutes for {material_name} (micron: {micron}, width: {width}mm) — ±5% tolerance:\n"
+        ]
+
+        if not subs:
+            return (
+                f"No substitute materials found within 5% of "
+                f"micron={micron}, width={width}mm for {material_name}."
+            )
+
+        lines.append(
+            f"{'Material':<28} {'Code':<12} {'Micron':>7} {'Width':>8} {'Stock kg':>12}  Group"
+        )
+        lines.append("-" * 80)
+
+        for s in subs:
+            stock = float(s["stock_kg"] or 0)
+            stock_str = f"{stock:>12,.2f}" if stock > 0 else f"{'0.00 ❌':>12}"
+            lines.append(
+                f"{(s['item_name'] or ''):<28} "
+                f"{s['item_code']:<12} "
+                f"{float(s['micron'] or 0):>7.1f} "
+                f"{float(s['width'] or 0):>8.1f} "
+                f"{stock_str}  "
+                f"{s['item_group'] or ''}"
+            )
+
+        lines.append(f"\n⚠️  These are dimensional matches only — confirm with store before substituting.")
+        return "\n".join(lines)
+
+    return [search_product, check_availability, get_product_bom, draft_email, find_substitutes]
 
 
 def build_agent(session_key: str):

@@ -1188,3 +1188,68 @@ def check_material_availability(engine, product_name_or_code: str, order_qty_kg:
         "missing_materials":       missing,
         "insufficient_materials":  insufficient,
     }
+
+def find_substitute_materials(engine, material_name: str, mat_code: str):
+    """
+    Find substitute raw materials within 5% of the original's micron and width (cwc_size).
+    Looks up the original material in item_list, then finds alternatives in stock.
+    """
+    from sqlalchemy import text
+
+    # First get the original material's micron and width
+    sql_original = text("""
+        SELECT micron, cwc_size, item_group
+        FROM item_list
+        WHERE item_code = :code
+        LIMIT 1
+    """)
+
+    with engine.connect() as conn:
+        orig = conn.execute(sql_original, {"code": mat_code}).fetchone()
+
+    if not orig:
+        return None, []
+
+    orig = dict(orig._mapping)
+    micron = float(orig["micron"] or 0)
+    width  = float(orig["cwc_size"] or 0)
+
+    if micron == 0 or width == 0:
+        return orig, []
+
+    micron_min = micron * 0.95
+    micron_max = micron * 1.05
+    width_min  = width  * 0.95
+    width_max  = width  * 1.05
+
+    sql_subs = text("""
+        SELECT
+            il.item_code,
+            il.item_name,
+            il.micron,
+            il.cwc_size   AS width,
+            il.item_group,
+            COALESCE(SUM(CASE WHEN s.row_type = 'item' THEN s.closing ELSE 0 END), 0)
+                AS stock_kg
+        FROM item_list il
+        LEFT JOIN stock_p1 s
+            ON s.item_code = il.item_code
+           AND s.row_type = 'item'
+        WHERE il.micron  BETWEEN :mic_min AND :mic_max
+          AND il.cwc_size BETWEEN :w_min   AND :w_max
+          AND il.item_code != :original_code
+          AND il.micron  > 0
+          AND il.cwc_size > 0
+        GROUP BY il.item_code, il.item_name, il.micron, il.cwc_size, il.item_group
+        ORDER BY stock_kg DESC
+        LIMIT 10
+    """)
+
+    with engine.connect() as conn:
+        rows = conn.execute(sql_subs, {
+            "mic_min": micron_min, "mic_max": micron_max,
+            "w_min":   width_min,  "w_max":   width_max,
+            "original_code": mat_code,
+        }).fetchall()
+
+    return orig, [dict(r._mapping) for r in rows]
