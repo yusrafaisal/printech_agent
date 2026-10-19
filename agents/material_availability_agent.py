@@ -297,7 +297,7 @@ def build_tools(session_key: str):
             return f"Could not find specs for '{material_name}' (code: {mat_code}) in item_list."
 
         micron = original["micron"]
-        width  = original["cwc_size"]
+        width  = original["width"]
 
         lines = [
             f"Substitutes for {material_name} (micron: {micron}, width: {width}mm) — ±5% tolerance:\n"
