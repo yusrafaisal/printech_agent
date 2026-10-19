@@ -281,7 +281,7 @@ def build_tools(session_key: str):
     def find_substitutes(material_name: str, mat_code: str) -> str:
         """
         Find substitute raw materials for an out-of-stock or insufficient material.
-        Searches for materials with micron and width within 5% of the original.
+        Finds nearest micron and width matches from product_bom.
         Use when a material is out of stock and user wants alternatives.
 
         Args:
@@ -294,39 +294,39 @@ def build_tools(session_key: str):
         original, subs = find_substitute_materials(engine, material_name, mat_code)
 
         if original is None:
-            return f"Could not find specs for '{material_name}' (code: {mat_code}) in item_list."
+            return f"Could not find specs for '{material_name}' (code: {mat_code}) in product_bom."
 
         micron = original["micron"]
         width  = original["width"]
 
-        lines = [
-            f"Substitutes for {material_name} (micron: {micron}, width: {width}mm) — ±5% tolerance:\n"
-        ]
-
         if not subs:
             return (
-                f"No substitute materials found within 5% of "
-                f"micron={micron}, width={width}mm for {material_name}."
+                f"No substitute materials found for {material_name} "
+                f"(micron={micron}, width={width}mm). "
+                f"No similar materials exist in the BOM data."
             )
 
+        lines = [
+            f"Substitutes for {material_name} (micron: {micron}, width: {width}mm) — nearest match:\n"
+        ]
+
         lines.append(
-            f"{'Material':<28} {'Code':<12} {'Micron':>7} {'Width':>8} {'Stock kg':>12}  Group"
+            f"{'Material':<28} {'Code':<12} {'Micron':>7} {'Width':>8} {'Stock kg':>12}"
         )
-        lines.append("-" * 80)
+        lines.append("-" * 72)
 
         for s in subs:
             stock = float(s["stock_kg"] or 0)
             stock_str = f"{stock:>12,.2f}" if stock > 0 else f"{'0.00 ❌':>12}"
             lines.append(
-                f"{(s['item_name'] or ''):<28} "
-                f"{s['item_code']:<12} "
+                f"{(s['material_name'] or ''):<28} "
+                f"{s['mat_code']:<12} "
                 f"{float(s['micron'] or 0):>7.1f} "
                 f"{float(s['width'] or 0):>8.1f} "
-                f"{stock_str}  "
-                f"{s['item_group'] or ''}"
+                f"{stock_str}"
             )
 
-        lines.append(f"\n⚠️  These are dimensional matches only — confirm with store before substituting.")
+        lines.append(f"\n⚠️  Dimensional matches only — confirm with store before substituting.")
         return "\n".join(lines)
 
     return [search_product, check_availability, get_product_bom, draft_email, find_substitutes]
