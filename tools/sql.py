@@ -1342,11 +1342,11 @@ product_bom_pt3 — maps each PT-3 finished product to its raw material with dim
 stock_p3 — current Item Trial Balance for Plant 3
   item_code      TEXT   — raw material code
   item_description TEXT — raw material description (used for fuzzy matching)
-  closing_kg     FLOAT  — current available stock in kg
+  closing        FLOAT  — current available stock in kg
   item_group     TEXT   — e.g. "BOARD ONE NATURAL", "PAPER", "PLATES"
   sub_category   TEXT   — e.g. "Board", "Paper", "Chemicals & Others"
   row_type       TEXT   — filter to 'item' only
-  (one item_code may have multiple GRN-level rows — always SUM(closing_kg))
+  (one item_code may have multiple GRN-level rows — always SUM(closing))
 
 KEY DIFFERENCE FROM PT-1:
   No mat_code join — product_bom_pt3 has no material code.
@@ -1364,7 +1364,7 @@ GSM formula (when order qty provided):
   If only one row:
     required_kg  = order_qty_kg  (all material goes to this one)
 
-Sufficiency: SUM(stock_p3.closing_kg) >= required_kg
+Sufficiency: SUM(stock_p3.closing) >= required_kg
 """
 
 
@@ -1397,7 +1397,7 @@ def _match_stock_p3_for_material(engine, material_name: str):
     # ── Tier 1: pg_trgm fuzzy on item_description ────────────────────────
     sql_t1 = text("""
         SELECT item_code, item_description AS item_name,
-               COALESCE(SUM(CASE WHEN row_type = 'item' THEN closing_kg ELSE 0 END), 0)
+               COALESCE(SUM(CASE WHEN row_type = 'item' THEN closing ELSE 0 END), 0)
                    AS total_closing_kg,
                similarity(LOWER(item_description), LOWER(:mat)) AS sim
         FROM stock_p3
@@ -1420,7 +1420,7 @@ def _match_stock_p3_for_material(engine, material_name: str):
     for kw in keywords:
         sql_t2 = text("""
             SELECT item_code, item_description AS item_name,
-                   COALESCE(SUM(CASE WHEN row_type = 'item' THEN closing_kg ELSE 0 END), 0)
+                   COALESCE(SUM(CASE WHEN row_type = 'item' THEN closing ELSE 0 END), 0)
                        AS total_closing_kg
             FROM stock_p3
             WHERE UPPER(item_description) LIKE :kw
@@ -1448,7 +1448,7 @@ def _match_stock_p3_for_material(engine, material_name: str):
     if category:
         sql_t3 = text("""
             SELECT item_code, item_description AS item_name,
-                   COALESCE(SUM(CASE WHEN row_type = 'item' THEN closing_kg ELSE 0 END), 0)
+                   COALESCE(SUM(CASE WHEN row_type = 'item' THEN closing ELSE 0 END), 0)
                        AS total_closing_kg
             FROM stock_p3
             WHERE UPPER(item_group) LIKE :cat
@@ -1529,7 +1529,7 @@ def check_material_availability_pt3(engine, product_name_or_code: str, order_qty
     For each BOM row:
       1. Determine required_kg using GSM ratio (or full order qty if only one material)
       2. Match material_name to stock_p3 via tiered fuzzy (_match_stock_p3_for_material)
-      3. Compare required_kg vs SUM(closing_kg) of best match
+      3. Compare required_kg vs SUM(closing) of best match
 
     Returns dict with per-material breakdown, match tiers, and overall pass/fail.
     Returns None if product not found.
@@ -1624,7 +1624,7 @@ def search_stock_p3_direct(engine, query: str, limit: int = 8):
 
     sql = text("""
         SELECT item_code, item_description AS item_name,
-               COALESCE(SUM(CASE WHEN row_type = 'item' THEN closing_kg ELSE 0 END), 0)
+               COALESCE(SUM(CASE WHEN row_type = 'item' THEN closing ELSE 0 END), 0)
                    AS total_closing_kg,
                item_group, sub_category,
                similarity(LOWER(item_description), LOWER(:q)) AS sim
@@ -1670,13 +1670,13 @@ def find_substitute_materials_pt3(engine, material_name: str):
         kw = keywords[0]
         sql_kw = text("""
             SELECT item_code, item_description AS item_name,
-                   COALESCE(SUM(CASE WHEN row_type = 'item' THEN closing_kg ELSE 0 END), 0)
+                   COALESCE(SUM(CASE WHEN row_type = 'item' THEN closing ELSE 0 END), 0)
                        AS total_closing_kg,
                    item_group
             FROM stock_p3
             WHERE UPPER(item_description) LIKE :kw
             GROUP BY item_code, item_description, item_group
-            HAVING SUM(CASE WHEN row_type = 'item' THEN closing_kg ELSE 0 END) > 0
+            HAVING SUM(CASE WHEN row_type = 'item' THEN closing ELSE 0 END) > 0
             ORDER BY total_closing_kg DESC
             LIMIT 8
         """)
@@ -1687,13 +1687,13 @@ def find_substitute_materials_pt3(engine, material_name: str):
     # Search by item_group
     sql_sub = text("""
         SELECT item_code, item_description AS item_name,
-               COALESCE(SUM(CASE WHEN row_type = 'item' THEN closing_kg ELSE 0 END), 0)
+               COALESCE(SUM(CASE WHEN row_type = 'item' THEN closing ELSE 0 END), 0)
                    AS total_closing_kg,
                item_group
         FROM stock_p3
         WHERE UPPER(item_group) LIKE :grp
         GROUP BY item_code, item_description, item_group
-        HAVING SUM(CASE WHEN row_type = 'item' THEN closing_kg ELSE 0 END) > 0
+        HAVING SUM(CASE WHEN row_type = 'item' THEN closing ELSE 0 END) > 0
         ORDER BY total_closing_kg DESC
         LIMIT 8
     """)

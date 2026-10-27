@@ -53,8 +53,8 @@ LAST_TRANS_FILE = os.path.join(_BASE_DIR, "..", "last_updated_complaints.txt")
 LAST_TRANS_FILE = os.path.normpath(LAST_TRANS_FILE)
 
 
-POWERBI_PT1_LINK = "https://app.powerbi.com/groups/me/reports/c7caf699-a1d5-40c9-90ff-d1d46f9aa829/308d023bd8868c7ed1e4?ctid=3ee115fe-5421-4e19-a2c8-da9f0faf81af&experience=power-bi&bookmarkGuid=8af184b5-af5c-4692-9390-27eb26906ff3"
-POWERBI_PT3_LINK = "https://app.powerbi.com/groups/me/reports/c7caf699-a1d5-40c9-90ff-d1d46f9aa829/308d023bd8868c7ed1e4?ctid=3ee115fe-5421-4e19-a2c8-da9f0faf81af&experience=power-bi&bookmarkGuid=471f4256-e898-4ce1-a3b7-c41d06322193"
+POWERBI_PT1_LINK = "https://app.powerbi.com/groups/me/reports/c7caf699-a1d5-40c9-90ff-d1d46f9aa829/308d023bd8868c7ed1e4?experience=power-bi&bookmarkGuid=e2486f53eafee4cd5162"
+POWERBI_PT3_LINK = "https://app.powerbi.com/groups/me/reports/c7caf699-a1d5-40c9-90ff-d1d46f9aa829/308d023bd8868c7ed1e4?experience=power-bi&bookmarkGuid=3dfafacd1cf46a42ce57"
 # ─────────────────────────────────────────────────────────────────────────────
 
 
