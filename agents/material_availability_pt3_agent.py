@@ -145,13 +145,14 @@ def build_tools(session_key: str):
         lines.append(f"{'Material':<28} {'Width':>8} {'Height':>8} {'GSM':>8} {'Ups':>6} {'Active':>7}")
         lines.append("-" * 70)
         for r in rows:
+            w   = f"{r['width']:.1f}"  if r['width']  else '—'
+            h   = f"{r['height']:.1f}" if r['height'] else '—'
+            g   = f"{r['gsm']:.0f}"    if r['gsm']    else '—'
+            u   = f"{r['ups']:.0f}"    if r['ups']    else '—'
+            act = 'Yes' if r['is_active'] else 'No'
             lines.append(
                 f"{(r['material_name'] or ''):<28} "
-                f"{(f\"{r['width']:.1f}\" if r['width'] else '—'):>8} "
-                f"{(f\"{r['height']:.1f}\" if r['height'] else '—'):>8} "
-                f"{(f\"{r['gsm']:.0f}\" if r['gsm'] else '—'):>8} "
-                f"{(f\"{r['ups']:.0f}\" if r['ups'] else '—'):>6} "
-                f"{'Yes' if r['is_active'] else 'No':>7}"
+                f"{w:>8} {h:>8} {g:>8} {u:>6} {act:>7}"
             )
         lines.append(f"\nFile No: {rows[0].get('file_no', '—')}")
         return "\n".join(lines)
