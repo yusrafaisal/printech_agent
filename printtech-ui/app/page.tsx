@@ -53,6 +53,7 @@ type DataStatus = {
   sale_order_p1: string | null;
   sale_order_p3: string | null;
   material_availability: string | null;
+  material_availability_pt3: string | null;
 };
 
 
@@ -61,11 +62,11 @@ const normalizePdfLinks = (text: string, apiBase: string): string => {
   const base = apiBase.replace(/\/$/, "");
   return text
     .replace(
-      /\]\(sandbox:\/documents\/((?:inv_|receivables_|payables_|generic_|stock_p1_|stock_p3_|sale_order_p1_|sale_order_p3_|material_availability_)[A-Za-z0-9_-]+\.pdf)\)/g,
+      /\]\(sandbox:\/documents\/((?:inv_|receivables_|payables_|generic_|stock_p1_|stock_p3_|sale_order_p1_|sale_order_p3_|material_availability_|material_availability_pt3_)[A-Za-z0-9_-]+\.pdf)\)/g,
       `](${base}/documents/$1)`
     )
     .replace(
-      /\]\(\/documents\/((?:inv_|receivables_|payables_|generic_|stock_p1_|stock_p3_|sale_order_p1_|sale_order_p3_|material_availability_)[A-Za-z0-9_-]+\.pdf)\)/g,
+      /\]\(\/documents\/((?:inv_|receivables_|payables_|generic_|stock_p1_|stock_p3_|sale_order_p1_|sale_order_p3_|material_availability_|material_availability_pt3_)[A-Za-z0-9_-]+\.pdf)\)/g,
       `](${base}/documents/$1)`
     );
 };
@@ -196,6 +197,7 @@ export default function Home() {
     sale_order_p1: null,
     sale_order_p3: null,
     material_availability: null,
+    material_availability_pt3: null,
   });
   const [showDataTooltip, setShowDataTooltip] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(false);
@@ -285,6 +287,7 @@ export default function Home() {
           sale_order_p1: data.sale_order_p1 || null,
           sale_order_p3: data.sale_order_p3 || null,
           material_availability: data.material_availability || null,
+          material_availability_pt3: data.material_availability_pt3 || null,
         });
       } catch { }
     }
@@ -614,7 +617,8 @@ export default function Home() {
       stock_p3: "Ask about stock items, item groups, movement, closing balances...",
       sale_order_p1: "Ask about sale orders, customers, items, and status...",
       sale_order_p3: "Ask about PT-3 sale orders, customers, items, and status...",
-      material_availability: "Ask about material availability e.g. 'Can we make 500kg of CAPPY PULPY ORANGE?'....",
+      material_availability: "Ask about PT-1 material availability e.g. 'Can we make 500kg of CAPPY PULPY ORANGE?'....",
+      material_availability_pt3: "Ask about PT-3 material availability and raw material stock...",
     };
     return {
       title: "Printech Assistant",
@@ -1013,7 +1017,7 @@ export default function Home() {
   if (!user) return null;
 
   const atConvLimit = conversations.length >= MAX_CONVERSATIONS;
-  const hasAnyData = dataStatus.receivable || dataStatus.payable || dataStatus.stock_p1 || dataStatus.stock_p3 || dataStatus.sale_order_p1 || dataStatus.sale_order_p3;
+  const hasAnyData = dataStatus.receivable || dataStatus.payable || dataStatus.stock_p1 || dataStatus.stock_p3 || dataStatus.sale_order_p1 || dataStatus.sale_order_p3 || dataStatus.material_availability || dataStatus.material_availability_pt3;
   const hasReceivableAgent = user?.agents?.includes("receivable");
   const hasPayableAgent = user?.agents?.includes("payable");
   const isLastAssistant = (msgs: Message[]) => msgs.length > 0 && msgs[msgs.length - 1].role === "assistant";
@@ -1186,7 +1190,9 @@ export default function Home() {
                                 : agent === "sale_order_p3"
                                   ? "Sale Orders - P3"
                                   : agent === "material_availability"
-                                    ? "Material Availability"
+                                    ? "Material Availability P1"
+                                    : agent === "material_availability_pt3"
+                                      ? "Material Availability - P3"
                                     : agent
 
                     }
@@ -1281,8 +1287,17 @@ export default function Home() {
                         <div className="flex items-start gap-2">
                           <span className="w-1.5 h-1.5 rounded-full bg-teal-400 shrink-0 mt-1" />
                           <div>
-                            <p className="text-xs text-white/50 leading-none mb-0.5">Material Availability</p>
+                            <p className="text-xs text-white/50 leading-none mb-0.5">Material Availability P1</p>
                             <p className="text-xs text-white font-medium">{formatTimestamp(dataStatus.material_availability)}</p>
+                          </div>
+                        </div>
+                      )}
+                      {user?.agents?.includes("material_availability_pt3") && dataStatus.material_availability_pt3 && (
+                        <div className="flex items-start gap-2">
+                          <span className="w-1.5 h-1.5 rounded-full bg-lime-400 shrink-0 mt-1" />
+                          <div>
+                            <p className="text-xs text-white/50 leading-none mb-0.5">Material Availability P3</p>
+                            <p className="text-xs text-white font-medium">{formatTimestamp(dataStatus.material_availability_pt3)}</p>
                           </div>
                         </div>
                       )}
@@ -1374,8 +1389,17 @@ export default function Home() {
                         <div className="flex items-start gap-2">
                           <span className="w-1.5 h-1.5 rounded-full bg-teal-400 shrink-0 mt-1" />
                           <div>
-                            <p className="text-xs text-white/50 leading-none mb-0.5">Material Availability</p>
+                            <p className="text-xs text-white/50 leading-none mb-0.5">Material Availability P1</p>
                             <p className="text-xs text-white font-medium">{formatTimestamp(dataStatus.material_availability)}</p>
+                          </div>
+                        </div>
+                      )}
+                      {user?.agents?.includes("material_availability_pt3") && dataStatus.material_availability_pt3 && (
+                        <div className="flex items-start gap-2">
+                          <span className="w-1.5 h-1.5 rounded-full bg-lime-400 shrink-0 mt-1" />
+                          <div>
+                            <p className="text-xs text-white/50 leading-none mb-0.5">Material Availability P3</p>
+                            <p className="text-xs text-white font-medium">{formatTimestamp(dataStatus.material_availability_pt3)}</p>
                           </div>
                         </div>
                       )}
@@ -1896,7 +1920,7 @@ export default function Home() {
                   Email Invoices
                 </button>
               </div>
-            ) : selectedAgent === "material_availability" ? (
+            ) : selectedAgent === "material_availability" || selectedAgent === "material_availability_pt3" ? (
               <div className="flex gap-1.5 flex-wrap">
                 <button
                   onClick={() => setSelectedTool((prev) => (prev === "email" ? null : "email"))}
@@ -1997,8 +2021,5 @@ export default function Home() {
     </div>
   );
 }
-
-
-
 
 

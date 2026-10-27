@@ -1319,3 +1319,385 @@ def find_substitute_materials(engine, material_name: str, mat_code: str):
         }).fetchall()
 
     return orig, [dict(r._mapping) for r in rows]
+
+# ─────────────────────────────────────────────────────────────────────────────
+# ── Material Availability PT-3 ────────────────────────────────────────────────
+# ─────────────────────────────────────────────────────────────────────────────
+
+MATERIAL_AVAILABILITY_PT3_SCHEMA = """
+Tables used by the material availability PT-3 agent:
+
+product_bom_pt3 — maps each PT-3 finished product to its raw material with dimensions
+  product_code   TEXT     — 11-digit finished product code  e.g. "91000100001"
+  product_name   TEXT     — finished product description    e.g. "FAIR & YOUNG CREAM 85GM JAR"
+  material_name  TEXT     — raw material category label     e.g. "Bleach BOARD", "Duplex POLO", "Kraft"
+  ups            FLOAT    — number of ups
+  file_no        TEXT     — file number
+  width          FLOAT    — material width in mm  (NULL if not specified)
+  height         FLOAT    — material height in mm (NULL if not specified)
+  gsm            FLOAT    — grams per square meter (stored directly — no micron×density formula)
+  weight         FLOAT    — weight
+  is_active      BOOLEAN  — True = active product
+
+stock_p3 — current Item Trial Balance for Plant 3
+  item_code      TEXT   — raw material code
+  item_name      TEXT   — raw material description (used for fuzzy matching)
+  closing_kg     FLOAT  — current available stock in kg
+  item_group     TEXT   — e.g. "BOARD ONE NATURAL", "PAPER", "PLATES"
+  sub_category   TEXT   — e.g. "Board", "Paper", "Chemicals & Others"
+  row_type       TEXT   — filter to 'item' only
+  (one item_code may have multiple GRN-level rows — always SUM(closing_kg))
+
+KEY DIFFERENCE FROM PT-1:
+  No mat_code join — product_bom_pt3 has no material code.
+  Matching is done at query time via tiered fuzzy strategy:
+    Tier 1: pg_trgm similarity on material_name vs item_name  (threshold 0.15)
+    Tier 2: keyword from material_name found in item_name (ILIKE)
+    Tier 3: item_group category fallback based on material type
+
+GSM formula (when order qty provided):
+  Since PT-3 BOM has one material row per product (not multiple layers),
+  required_kg is calculated directly from gsm weight ratio.
+  If a product has multiple BOM rows (multiple materials):
+    total_gsm    = SUM(gsm) across all rows for the product
+    required_kg  = (material_gsm / total_gsm) × order_qty_kg
+  If only one row:
+    required_kg  = order_qty_kg  (all material goes to this one)
+
+Sufficiency: SUM(stock_p3.closing_kg) >= required_kg
+"""
+
+
+# ── Category map for Tier 3 fallback ─────────────────────────────────────────
+_PT3_MATERIAL_CATEGORY_MAP = {
+    "board":    "BOARD",
+    "duplex":   "BOARD",
+    "bleach":   "BOARD",
+    "polo":     "BOARD",
+    "kraft":    "PAPER",
+    "paper":    "PAPER",
+    "ncr":      "PAPER",
+    "art":      "PAPER",
+}
+
+
+def _match_stock_p3_for_material(engine, material_name: str):
+    """
+    Tiered fuzzy matching of a BOM material_name label to stock_p3 items.
+
+    Returns: (matches, tier)
+      matches — list of dicts: {item_code, item_name, total_closing_kg}
+      tier    — int: 1 (name fuzzy), 2 (keyword), 3 (category fallback)
+
+    Called internally by check_material_availability_pt3 and
+    find_substitute_materials_pt3.
+    """
+    from sqlalchemy import text
+
+    # ── Tier 1: pg_trgm fuzzy on item_name ───────────────────────────────
+    sql_t1 = text("""
+        SELECT item_code, item_name,
+               COALESCE(SUM(CASE WHEN row_type = 'item' THEN closing_kg ELSE 0 END), 0)
+                   AS total_closing_kg,
+               similarity(LOWER(item_name), LOWER(:mat)) AS sim
+        FROM stock_p3
+        WHERE similarity(LOWER(item_name), LOWER(:mat)) > 0.15
+        GROUP BY item_code, item_name
+        ORDER BY sim DESC
+        LIMIT 5
+    """)
+    with engine.connect() as conn:
+        t1 = conn.execute(sql_t1, {"mat": material_name}).fetchall()
+    if t1:
+        return [dict(r._mapping) for r in t1], 1
+
+    # ── Tier 2: keyword ILIKE in item_name ───────────────────────────────
+    # Try each word in material_name that is >3 chars, longest first
+    keywords = sorted(
+        [w for w in material_name.upper().split() if len(w) > 3],
+        key=len, reverse=True
+    )
+    for kw in keywords:
+        sql_t2 = text("""
+            SELECT item_code, item_name,
+                   COALESCE(SUM(CASE WHEN row_type = 'item' THEN closing_kg ELSE 0 END), 0)
+                       AS total_closing_kg
+            FROM stock_p3
+            WHERE UPPER(item_name) LIKE :kw
+            GROUP BY item_code, item_name
+            ORDER BY total_closing_kg DESC
+            LIMIT 5
+        """)
+        with engine.connect() as conn:
+            t2 = conn.execute(sql_t2, {"kw": f"%{kw}%"}).fetchall()
+        if t2:
+            # Deduplicate by item_code
+            seen, deduped = set(), []
+            for r in t2:
+                if r[0] not in seen:
+                    seen.add(r[0])
+                    deduped.append(dict(r._mapping))
+            return deduped, 2
+
+    # ── Tier 3: item_group category fallback ─────────────────────────────
+    mat_lower = material_name.lower()
+    category = next(
+        (v for k, v in _PT3_MATERIAL_CATEGORY_MAP.items() if k in mat_lower),
+        None
+    )
+    if category:
+        sql_t3 = text("""
+            SELECT item_code, item_name,
+                   COALESCE(SUM(CASE WHEN row_type = 'item' THEN closing_kg ELSE 0 END), 0)
+                       AS total_closing_kg
+            FROM stock_p3
+            WHERE UPPER(item_group) LIKE :cat
+            GROUP BY item_code, item_name
+            ORDER BY total_closing_kg DESC
+            LIMIT 5
+        """)
+        with engine.connect() as conn:
+            t3 = conn.execute(sql_t3, {"cat": f"%{category}%"}).fetchall()
+        if t3:
+            return [dict(r._mapping) for r in t3], 3
+
+    return [], 3
+
+
+def fuzzy_search_products_pt3(engine, query: str):
+    """
+    pg_trgm fuzzy search on product_bom_pt3.product_name.
+    Returns top 10 distinct product matches.
+    """
+    from sqlalchemy import text
+
+    sql = text("""
+        SELECT DISTINCT product_code, product_name,
+               similarity(LOWER(product_name), LOWER(:q)) AS score
+        FROM product_bom_pt3
+        WHERE similarity(LOWER(product_name), LOWER(:q)) > 0.08
+           OR product_name ILIKE :like
+        ORDER BY score DESC
+        LIMIT 10
+    """)
+    with engine.connect() as conn:
+        rows = conn.execute(sql, {"q": query, "like": f"%{query}%"}).fetchall()
+    return [dict(r._mapping) for r in rows]
+
+
+def get_materials_for_product_pt3(engine, product_name_or_code: str):
+    """
+    Returns all product_bom_pt3 rows for a product (no stock join —
+    stock matching is name-based, done separately).
+    Used by get_product_bom_pt3 tool to show what a product needs.
+    """
+    from sqlalchemy import text
+
+    if product_name_or_code.strip().isdigit() and len(product_name_or_code.strip()) == 11:
+        where = "product_code = :val"
+        param = product_name_or_code.strip()
+    else:
+        where = "product_name ILIKE :val"
+        param = f"%{product_name_or_code.strip()}%"
+
+    sql = text(f"""
+        SELECT product_code, product_name, material_name,
+               width, height, gsm, ups, file_no, weight, is_active
+        FROM product_bom_pt3
+        WHERE {where}
+        ORDER BY product_code
+    """)
+    with engine.connect() as conn:
+        rows = conn.execute(sql, {"val": param}).fetchall()
+
+    if not rows:
+        return []
+
+    # If name match returns multiple products, return only the best-matching one
+    result = [dict(r._mapping) for r in rows]
+    if not (product_name_or_code.strip().isdigit()):
+        best_code = result[0]["product_code"]
+        result = [r for r in result if r["product_code"] == best_code]
+
+    return result
+
+
+def check_material_availability_pt3(engine, product_name_or_code: str, order_qty_kg: float = None):
+    """
+    Main PT-3 availability check.
+
+    For each BOM row:
+      1. Determine required_kg using GSM ratio (or full order qty if only one material)
+      2. Match material_name to stock_p3 via tiered fuzzy (_match_stock_p3_for_material)
+      3. Compare required_kg vs SUM(closing_kg) of best match
+
+    Returns dict with per-material breakdown, match tiers, and overall pass/fail.
+    Returns None if product not found.
+    """
+    bom_rows = get_materials_for_product_pt3(engine, product_name_or_code)
+    if not bom_rows:
+        return None
+
+    product_code = bom_rows[0]["product_code"]
+    product_name = bom_rows[0]["product_name"]
+
+    total_gsm = sum(float(r["gsm"] or 0) for r in bom_rows)
+    single_material = len(bom_rows) == 1
+
+    missing, insufficient, mat_list = [], [], []
+
+    for r in bom_rows:
+        mat_name  = r["material_name"] or ""
+        gsm_val   = float(r["gsm"] or 0)
+
+        # Required kg
+        if order_qty_kg:
+            if single_material or total_gsm == 0:
+                required_kg = round(order_qty_kg, 2)
+            else:
+                required_kg = round((gsm_val / total_gsm) * order_qty_kg, 2)
+        else:
+            required_kg = None
+
+        # Match to stock_p3
+        stock_matches, tier = _match_stock_p3_for_material(engine, mat_name)
+
+        if stock_matches:
+            best        = stock_matches[0]
+            stock_kg    = round(float(best["total_closing_kg"] or 0), 2)
+            matched_name = best["item_name"]
+            matched_code = best["item_code"]
+        else:
+            stock_kg     = 0.0
+            matched_name = None
+            matched_code = None
+
+        # Sufficiency
+        if stock_kg <= 0:
+            sufficient = False
+            missing.append(mat_name)
+        elif required_kg is not None and stock_kg < required_kg:
+            sufficient = False
+            insufficient.append({
+                "material":  mat_name,
+                "required":  required_kg,
+                "available": stock_kg,
+                "shortfall": round(required_kg - stock_kg, 2),
+            })
+        else:
+            sufficient = True
+
+        mat_list.append({
+            "material_name":     mat_name,
+            "gsm":               gsm_val,
+            "width":             r["width"],
+            "height":            r["height"],
+            "required_kg":       required_kg,
+            "matched_item_code": matched_code,
+            "matched_item_name": matched_name,
+            "match_tier":        tier,
+            "alt_matches":       [dict(m) for m in stock_matches[1:3]],  # up to 2 alts
+            "closing_stock_kg":  stock_kg,
+            "sufficient":        sufficient,
+        })
+
+    all_ok = len(missing) == 0 and len(insufficient) == 0
+
+    return {
+        "product_code":            product_code,
+        "product_name":            product_name,
+        "order_qty_kg":            order_qty_kg,
+        "total_gsm":               round(total_gsm, 4),
+        "materials":               mat_list,
+        "all_materials_available": all_ok,
+        "missing_materials":       missing,
+        "insufficient_materials":  insufficient,
+    }
+
+
+def search_stock_p3_direct(engine, query: str, limit: int = 8):
+    """
+    Direct fuzzy search of stock_p3 by item_name.
+    Used by the find_stock_material tool for user-initiated stock lookups.
+    """
+    from sqlalchemy import text
+
+    sql = text("""
+        SELECT item_code, item_name,
+               COALESCE(SUM(CASE WHEN row_type = 'item' THEN closing_kg ELSE 0 END), 0)
+                   AS total_closing_kg,
+               item_group, sub_category,
+               similarity(LOWER(item_name), LOWER(:q)) AS sim
+        FROM stock_p3
+        WHERE similarity(LOWER(item_name), LOWER(:q)) > 0.05
+           OR LOWER(item_name) LIKE LOWER(:like)
+        GROUP BY item_code, item_name, item_group, sub_category
+        ORDER BY sim DESC
+        LIMIT :lim
+    """)
+    with engine.connect() as conn:
+        rows = conn.execute(sql, {"q": query, "like": f"%{query}%", "lim": limit}).fetchall()
+    return [dict(r._mapping) for r in rows]
+
+
+def find_substitute_materials_pt3(engine, material_name: str):
+    """
+    Find substitute materials in stock_p3 for an out-of-stock PT-3 material.
+
+    Strategy:
+      1. Extract the material category keyword from material_name
+         (e.g. "Bleach BOARD" → "BOARD", "Duplex POLO" → "POLO" then "BOARD")
+      2. Search stock_p3 for items in the same item_group with stock > 0
+      3. Order by total_closing_kg DESC so best-stocked alternatives come first
+
+    Returns: (original_material_name, substitute_rows)
+      substitute_rows: list of dicts {item_code, item_name, total_closing_kg, item_group}
+    """
+    from sqlalchemy import text
+
+    # Map material to item_group for substitute search
+    mat_lower = material_name.lower()
+    item_group_filter = next(
+        (v for k, v in _PT3_MATERIAL_CATEGORY_MAP.items() if k in mat_lower),
+        None
+    )
+
+    if not item_group_filter:
+        # Try keyword search as fallback
+        keywords = [w for w in material_name.upper().split() if len(w) > 3]
+        if not keywords:
+            return material_name, []
+        kw = keywords[0]
+        sql_kw = text("""
+            SELECT item_code, item_name,
+                   COALESCE(SUM(CASE WHEN row_type = 'item' THEN closing_kg ELSE 0 END), 0)
+                       AS total_closing_kg,
+                   item_group
+            FROM stock_p3
+            WHERE UPPER(item_name) LIKE :kw
+            GROUP BY item_code, item_name, item_group
+            HAVING SUM(CASE WHEN row_type = 'item' THEN closing_kg ELSE 0 END) > 0
+            ORDER BY total_closing_kg DESC
+            LIMIT 8
+        """)
+        with engine.connect() as conn:
+            rows = conn.execute(sql_kw, {"kw": f"%{kw}%"}).fetchall()
+        return material_name, [dict(r._mapping) for r in rows]
+
+    # Search by item_group
+    sql_sub = text("""
+        SELECT item_code, item_name,
+               COALESCE(SUM(CASE WHEN row_type = 'item' THEN closing_kg ELSE 0 END), 0)
+                   AS total_closing_kg,
+               item_group
+        FROM stock_p3
+        WHERE UPPER(item_group) LIKE :grp
+        GROUP BY item_code, item_name, item_group
+        HAVING SUM(CASE WHEN row_type = 'item' THEN closing_kg ELSE 0 END) > 0
+        ORDER BY total_closing_kg DESC
+        LIMIT 8
+    """)
+    with engine.connect() as conn:
+        rows = conn.execute(sql_sub, {"grp": f"%{item_group_filter}%"}).fetchall()
+
+    return material_name, [dict(r._mapping) for r in rows]

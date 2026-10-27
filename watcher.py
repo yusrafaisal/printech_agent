@@ -22,6 +22,7 @@ from load_sale_orders_p3_to_postgres import load_sale_orders_p3_report
 from load_item_list_to_postgres import load_item_list
 from load_product_list_to_postgres import load_product_list
 from load_product_bom_to_postgres import load_product_bom
+from load_product_bom_pt3_to_postgres import load_product_bom_pt3
 from jobs.daily_complaints import send_new_complaints_email
 from tools.pdf import cleanup_pdf_folder
 from watchdog.observers.polling import PollingObserver
@@ -48,7 +49,8 @@ SALE_ORDER_P3_FILE = "fin_saleorderlog_pt3.xls"
 COMPLAINTS_FILE = "fgl_customercomplaintlist.xls"
 ITEM_LIST_FILE    = "item_list.xlsx"
 PRODUCT_LIST_FILE = "product_list.xlsx"
-PRODUCT_BOM_FILE  = "fin_item_list_1_cw.xls"   # confirm exact filename
+PRODUCT_BOM_FILE      = "fin_item_list_1_cw.xls"
+PRODUCT_BOM_PT3_FILE  = "fin_item_list_3_cw.xlsx"
 BACKUP_FOLDER   = r"C:\printech-reports\processed"
 POLL_INTERVAL_S = 5 * 60  # 5 minutes
 # ─────────────────────────────────────────────────────
@@ -120,6 +122,9 @@ class ReportChangeHandler(FileSystemEventHandler):
         elif filename == PRODUCT_BOM_FILE.lower():
             print(f"\n[{now}] Watchdog detected change: PRODUCT BOM")
             _do_load(event.src_path, load_product_bom, PRODUCT_BOM_FILE, "PRODUCT BOM")
+        elif filename == PRODUCT_BOM_PT3_FILE.lower():
+            print(f"\n[{now}] Watchdog detected change: PRODUCT BOM PT-3")
+            _do_load(event.src_path, load_product_bom_pt3, PRODUCT_BOM_PT3_FILE, "PRODUCT BOM PT-3")
 
 
 if __name__ == "__main__":
@@ -135,6 +140,7 @@ if __name__ == "__main__":
     print(f"  - {SALE_ORDER_P1_FILE}")
     print(f"  - {SALE_ORDER_P3_FILE}")
     print(f"  - {COMPLAINTS_FILE}")
+print(f"  - {PRODUCT_BOM_PT3_FILE}")
     print(f"Backups saved to: {BACKUP_FOLDER}")
     print(f"Poll interval: every {POLL_INTERVAL_S // 60} minutes")
     print("\nPress Ctrl+C to stop.\n")
@@ -156,7 +162,8 @@ if __name__ == "__main__":
     last_sale_order_p3_mtime = 0
     last_item_list_mtime    = 0
     last_product_list_mtime = 0
-    last_product_bom_mtime  = 0
+    last_product_bom_mtime      = 0
+    last_product_bom_pt3_mtime  = 0
     cleanup_interval_s = 24 * 60 * 60
     last_cleanup_at    = time.monotonic()
     cleanup_pdf_folder()
@@ -286,6 +293,17 @@ if __name__ == "__main__":
                         print(f"[POLL] PRODUCT BOM unchanged")
                 except Exception as e:
                     print(f"[POLL] Error checking PRODUCT BOM: {e}")
+                product_bom_pt3_path = os.path.join(WATCH_FOLDER, PRODUCT_BOM_PT3_FILE)
+                try:
+                    mtime = os.path.getmtime(product_bom_pt3_path)
+                    if mtime != last_product_bom_pt3_mtime:
+                        last_product_bom_pt3_mtime = mtime
+                        print(f"[POLL] Change detected: PRODUCT BOM PT-3")
+                        _do_load(product_bom_pt3_path, load_product_bom_pt3, PRODUCT_BOM_PT3_FILE, "PRODUCT BOM PT-3")
+                    else:
+                        print(f"[POLL] PRODUCT BOM PT-3 unchanged")
+                except Exception as e:
+                    print(f"[POLL] Error checking PRODUCT BOM PT-3: {e}")
 
             # ── Daily PDF cleanup ──
             if now_m - last_cleanup_at >= cleanup_interval_s:

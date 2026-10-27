@@ -3,7 +3,7 @@
 ## Purpose
 This project is a full-stack internal assistant for PrintTech Packages (Pvt.) Ltd. It provides:
 - A FastAPI backend that authenticates users, stores chat history, and streams agent responses over SSE.
-- LangGraph/LangChain ReAct agents for Accounts Receivable, Accounts Payable, Sales Tax invoice PDF search, Stock P1 (Item Trial Balance - Plant 1), Stock P3 (Item Trial Balance - Plant 3 / PT-3), Sale Orders P1 (Sale Order Listing - Plant 1), and Sale Orders P3 (Sale Order Listing - Plant 3 / PT-3).
+- LangGraph/LangChain ReAct agents for Accounts Receivable, Accounts Payable, Sales Tax invoice PDF search, Stock P1 (Item Trial Balance - Plant 1), Stock P3 (Item Trial Balance - Plant 3 / PT-3), Sale Orders P1 (Sale Order Listing - Plant 1), Sale Orders P3 (Sale Order Listing - Plant 3 / PT-3), and Material Availability.
 - A Next.js frontend that exposes the chat UI, admin user creation, login, and draft email actions.
 - Utilities to load ERP Excel aging reports into PostgreSQL and watch for ERP file changes.
 
@@ -15,15 +15,17 @@ This document is meant to be handed to an AI so it can quickly understand curren
 - database.py: SQLAlchemy engine and chat table creation helpers.
 - server.py: FastAPI app, CORS, lifespan hooks, route mounting.
 - routes/: FastAPI route modules (auth, chat, documents, transcribe).
-- agents/: LangGraph agents (receivable, payable, sales_tax, stock_p1, stock_p3, sale_order_p1, sale_order_p3).
+- agents/: LangGraph agents (receivable, payable, sales_tax, stock_p1, stock_p3, sale_order_p1, sale_order_p3, material_availability).
 - tools/: SQL execution, PDF generation, email draft/send logic, invoice finder.
-- jobs/: Scheduled background jobs (weekly_receivables.py, weekly_stock_p3.py).
+- jobs/: Scheduled and event-triggered background jobs (weekly_receivables.py, weekly_stock_p3.py, daily_complaints.py, weekly_stock_p1_qc_reject.py).
 - load_receivables_to_postgres.py: Parse ERP receivables Excel into PostgreSQL.
 - load_payables_to_postgres.py: Parse ERP payables Excel into PostgreSQL.
 - load_stock_p1_to_postgres.py: Parse ERP Item Trial Balance Excel (Plant 1) into PostgreSQL.
 - load_stock_p3_to_postgres.py: Parse ERP Item Trial Balance Excel (Plant 3 / PT-3) into PostgreSQL.
 - load_sale_orders_p1_to_postgres.py: Parse ERP Sale Order Log Excel (fin_saleorderlog.xls) into PostgreSQL.
 - load_sale_orders_p3_to_postgres.py: Parse ERP Sale Order Log Excel (fin_saleorderlog_pt3.xls) into PostgreSQL.
+- load_product_bom_to_postgres.py: Parse ERP Product Listing Excel (fin_item_list_1_cw.xls) into PostgreSQL for material availability checks.
+- load_product_bom_pt3_to_postgres.py: Parse ERP PT-3 Product Listing Excel (fin_item_list_3_cw.xlsx) into PostgreSQL for PT-3 material availability checks.
 - watcher.py: Watches network drive and auto-loads receivables/payables/stock on change.
 - printtech-ui/: Next.js frontend.
 - generated_pdfs/: PDF output directory (served over /documents).
@@ -78,7 +80,7 @@ Tables created:
   - Returns an admin token valid for ~8 hours.
 - User signup (admin only):
   - POST /auth/signup with Bearer admin token.
-  - Requires agent list (receivable, payable, sales_tax, stock_p1, stock_p3, sale_order_p1, sale_order_p3).
+  - Requires agent list (receivable, payable, sales_tax, stock_p1, stock_p3, sale_order_p1, sale_order_p3, material_availability).
   - VALID_AGENTS in auth.py controls which agent names are accepted.
 - User login:
   - POST /auth/login with employee_id and password.
@@ -111,7 +113,7 @@ Tables created:
   - GET /last-updated (see Runtime Notes and Gaps section for behavior)
 
 ### Agents
-All seven agents are implemented and wired in chat_routes.py.
+All eight agents are implemented and wired in chat_routes.py.
 
 - Receivable agent: agents/receivable_agent.py
   - Tools: query_receivables, fuzzy_search, generate_pdf, generate_full_report, draft_email, lookup_salesman_email.
@@ -151,6 +153,10 @@ All seven agents are implemented and wired in chat_routes.py.
   - PDF generated via generate_sale_order_p1_pdf with variant="p3"; renders "SALE ORDER LISTING (PT-3)" as header title.
   - Filename prefix: sale_order_p3_. Timestamp: last_updated_sale_orders_p3.txt.
   - lookup_salesman_email: same salesman_emails table used as P1.
+
+- Material Availability agent: agents/material_availability_agent.py
+  - Tools: search_product, check_availability, get_product_bom, find_substitutes, draft_email.
+  - Behavior: searches the product BOM, checks raw material requirements against Stock P1, reports available/insufficient materials, and suggests substitutes for unavailable materials; never sends email automatically.
 
 ### Tools
 - tools/sql.py
@@ -231,6 +237,19 @@ Registered in server.py lifespan via APScheduler's AsyncIOScheduler.
   - Email subject: "Stock P3 – Board Sub Category (Days > 60) – {as_on}".
   - Logs: sent/failed per recipient logged via Python logging module.
 
+- jobs/weekly_stock_p1_qc_reject.py: send_weekly_stock_p1_qc_reject_email
+  - Trigger: every Monday, Wednesday, and Friday at 4:00 PM PKT (11:00 UTC).
+  - Fetches Stock P1 rows from areas matching "QC REJECT".
+  - Generates and emails both a QC Reject PDF report and an Excel file to configured recipients.
+  - Email subject: "Stock P1 – QC Reject (NC Area) Hub – {as_on}".
+  - Logs: sent/failed per recipient logged via Python logging module.
+
+- jobs/daily_complaints.py: send_new_complaints_email
+  - Trigger: event-driven from watcher.py when fgl_customercomplaintlist.xls changes; polling fallback also checks for changes.
+  - Reads complaints newer than the last processed transaction number and emails them separately for PT-1 and PT-3.
+  - Tracks the last processed transaction number in last_updated_complaints.txt.
+  - Logs: parsing, skipped, sent, and failed email activity via Python logging module.
+
 - Logging configuration (server.py):
   - RotatingFileHandler path is dynamic: os.path.join(os.path.dirname(__file__), "logs", "printtech.log").
   - Logs folder auto-created on startup — works on both local and remote server without hardcoding paths.
@@ -248,6 +267,7 @@ Registered in server.py lifespan via APScheduler's AsyncIOScheduler.
     - load_stock_p3_to_postgres.py (fin_itemtrialbalance_pt3.xls)
     - load_sale_orders_p1_to_postgres.py (fin_saleorderlog.xls)
     - load_sale_orders_p3_to_postgres.py (fin_saleorderlog_pt3.xls)
+    - daily_complaints.py (fgl_customercomplaintlist.xls)
   - Backs up changed files to C:\printech-reports\processed.
   - Polling fallback every 5 minutes + daily PDF cleanup.
   - Note: watcher.py currently contains hard-coded network credentials.
@@ -338,6 +358,22 @@ The frontend chooses API base as:
   - area column read directly from row data — reliable and populated for PT-3.
   - Loads into sale_orders_p3 table.
   - Updates last_updated_sale_orders_p3.txt.
+
+### Material Availability
+- load_product_bom_to_postgres.py
+  - Reads the ERP Product Listing Excel export (fin_item_list_1_cw.xls).
+  - Loads finished-product BOM mappings and raw material specifications into the product_bom table.
+  - Stores material code, material name, micron, width, density, and related product details used by the Material Availability agent.
+  - Updates last_updated_product_bom.txt.
+  - watcher.py reloads the BOM automatically when fin_item_list_1_cw.xls changes.
+
+### Material Availability PT-3
+- load_product_bom_pt3_to_postgres.py
+  - Reads the PT-3 Product Listing Excel export (fin_item_list_3_cw.xlsx).
+  - Loads PT-3 finished-product BOM mappings and raw material dimensions/specifications into the product_bom_pt3 table.
+  - The PT-3 agent matches BOM material categories against stock_p3 using tiered fuzzy matching; no material-code join is required.
+  - Updates last_updated_product_bom_pt3.txt.
+  - watcher.py reloads the PT-3 BOM automatically when fin_item_list_3_cw.xlsx changes.
 
 ## External Services and Dependencies
 - Azure OpenAI for LLM.

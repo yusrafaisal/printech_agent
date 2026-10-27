@@ -29,6 +29,7 @@ export default function AdminPage() {
     access_stock_p1: false, access_stock_p3: false,
     access_sale_order_p1: false, access_sale_order_p3: false,
     access_material_availability: false,
+    access_material_availability_pt3: false,
   });
   const [userError, setUserError] = useState("");
   const [userSuccess, setUserSuccess] = useState("");
@@ -63,7 +64,8 @@ export default function AdminPage() {
     if (userForm.password !== userForm.confirm_password) return setUserError("Passwords do not match.");
     if (!userForm.access_receivable && !userForm.access_payable && !userForm.access_sales_tax &&
       !userForm.access_stock_p1 && !userForm.access_stock_p3 &&
-      !userForm.access_sale_order_p1 && !userForm.access_sale_order_p3 && !userForm.access_material_availability)
+      !userForm.access_sale_order_p1 && !userForm.access_sale_order_p3 &&
+      !userForm.access_material_availability && !userForm.access_material_availability_pt3)
       return setUserError("Please select at least one agent.");
 
     const agents: string[] = [];
@@ -75,6 +77,7 @@ export default function AdminPage() {
     if (userForm.access_sale_order_p1) agents.push("sale_order_p1");
     if (userForm.access_sale_order_p3) agents.push("sale_order_p3");
     if (userForm.access_material_availability) agents.push("material_availability");
+    if (userForm.access_material_availability_pt3) agents.push("material_availability_pt3");
     setUserLoading(true);
     try {
       const res = await fetch(`${API}/auth/signup`, {
@@ -103,6 +106,7 @@ export default function AdminPage() {
         access_stock_p1: false, access_stock_p3: false,
         access_sale_order_p1: false, access_sale_order_p3: false,
         access_material_availability: false,
+        access_material_availability_pt3: false,
       });
     } catch {
       setUserError("Could not connect to server.");
@@ -315,7 +319,8 @@ export default function AdminPage() {
                     { key: "access_stock_p3", label: "Stock Report — Plant 3", desc: "Item trial balance, stock movement, PT-3", color: "green" },
                     { key: "access_sale_order_p1", label: "Sale Orders — Plant 1", desc: "Order listing, dispatch status, overdue tracking", color: "cyan" },
                     { key: "access_sale_order_p3", label: "Sale Orders — Plant 3", desc: "Order listing, dispatch status, overdue tracking (PT-3)", color: "orange" },
-                    { key: "access_material_availability", label: "Material Availability", desc: "Raw material stock check before confirming product orders", color: "teal" },
+                    { key: "access_material_availability", label: "Material Availability — Plant 1", desc: "PT-1 raw material stock check before confirming product orders", color: "teal" },
+                    { key: "access_material_availability_pt3", label: "Material Availability — Plant 3", desc: "PT-3 raw material stock check before confirming product orders", color: "lime" },
                   ].map(({ key, label, desc, color }) => {
                     const checked = userForm[key as keyof typeof userForm] as boolean;
                     return (
@@ -341,7 +346,7 @@ export default function AdminPage() {
                 {(userForm.access_receivable || userForm.access_payable || userForm.access_sales_tax ||
                   userForm.access_stock_p1 || userForm.access_stock_p3 ||
                   userForm.access_sale_order_p1 || userForm.access_sale_order_p3 ||
-                  userForm.access_material_availability) && (
+                  userForm.access_material_availability || userForm.access_material_availability_pt3) && (
                     <p className="text-xs text-white/40 mt-2 px-1">
                       Access will be set to:{" "}
                       <span className="text-white font-medium">
@@ -353,7 +358,8 @@ export default function AdminPage() {
                           userForm.access_stock_p3 ? "Stock P3" : null,
                           userForm.access_sale_order_p1 ? "Sale Orders P1" : null,
                           userForm.access_sale_order_p3 ? "Sale Orders P3" : null,
-                          userForm.access_material_availability ? "Material Availability" : null,
+                          userForm.access_material_availability ? "Material Availability P1" : null,
+                          userForm.access_material_availability_pt3 ? "Material Availability P3" : null,
                         ].filter(Boolean).join(" + ")}
                       </span>
                     </p>

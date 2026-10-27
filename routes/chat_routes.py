@@ -21,6 +21,7 @@ from agents.stock_p3_agent import run_agent_stream as run_stock_p3_stream
 from agents.sale_order_p1_agent import run_agent_stream as run_sale_order_p1_stream
 from agents.sale_order_p3_agent import run_agent_stream as run_sale_order_p3_stream
 from agents.material_availability_agent import run_agent_stream as run_material_availability_stream
+from agents.material_availability_pt3_agent import run_agent_stream as run_material_availability_pt3_stream
 
 from database import get_engine, record_api_usage
 from config import GPT4O_INPUT_RATE_PER_1K, GPT4O_OUTPUT_RATE_PER_1K, AZURE_DEPLOYMENT
@@ -38,7 +39,7 @@ _histories: dict = {}
 class ChatRequest(BaseModel):
     session_id: str
     message: str
-    agent_type: str = "receivable"   # receivable | payable | sales_tax | stock_p1
+    agent_type: str = "receivable"   # receivable | payable | sales_tax | stock_p1 | material_availability_pt3
     selected_tool: str | None = None  # "pdf" | "email" | None
 
 
@@ -139,6 +140,8 @@ def _get_agent(agent_type: str):
         return run_sale_order_p3_stream
     elif agent_type == "material_availability":
         return run_material_availability_stream
+    elif agent_type == "material_availability_pt3":
+        return run_material_availability_pt3_stream
     return None
 
 
@@ -163,7 +166,7 @@ async def chat_stream(req: ChatRequest, current_user: dict = Depends(get_current
     engine       = get_engine()
     user_id      = current_user["user_id"]
     session_key  = _session_key(user_id, req.session_id)
-    agents = current_user.get("agents", ["receivable", "payable", "sales_tax", "stock_p1", "stock_p3", "sale_order_p1", "sale_order_p3", "material_availability"])
+    agents = current_user.get("agents", ["receivable", "payable", "sales_tax", "stock_p1", "stock_p3", "sale_order_p1", "sale_order_p3", "material_availability", "material_availability_pt3"])
 
     # Access check
     if not _check_agent_access(agents, req.agent_type):
@@ -350,6 +353,7 @@ async def last_updated():
         "sale_order_p1": _read_last_updated("last_updated_sale_orders_p1.txt"),
         "sale_order_p3": _read_last_updated("last_updated_sale_orders_p3.txt"),
         "material_availability": _read_last_updated("last_updated_product_bom.txt"),
+        "material_availability_pt3": _read_last_updated("last_updated_product_bom_pt3.txt"),
     }
 
 

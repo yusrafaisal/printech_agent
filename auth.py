@@ -22,7 +22,7 @@ DB_URL = f"postgresql+psycopg2://{os.getenv('DB_USER')}:{os.getenv('DB_PASSWORD'
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto", bcrypt__rounds=12)
 bearer_scheme = HTTPBearer()
 
-VALID_AGENTS = ["receivable", "payable", "sales_tax", "stock_p1", "stock_p3", "sale_order_p1", "sale_order_p3", "material_availability",]
+VALID_AGENTS = ["receivable", "payable", "sales_tax", "stock_p1", "stock_p3", "sale_order_p1", "sale_order_p3", "material_availability", "material_availability_pt3"]
 
 
 def get_engine():
@@ -38,7 +38,7 @@ def create_users_table():
                 first_name VARCHAR(100) NOT NULL,
                 last_name VARCHAR(100) NOT NULL,
                 password_hash VARCHAR(255) NOT NULL,
-                access_scope VARCHAR(100) DEFAULT 'receivable,payable,sales_tax,stock_p1,stock_p3,sale_order_p1,sale_order_p3,material_availability',
+                access_scope VARCHAR(100) DEFAULT 'receivable,payable,sales_tax,stock_p1,stock_p3,sale_order_p1,sale_order_p3,material_availability,material_availability_pt3',
                 created_at TIMESTAMP DEFAULT NOW(),
                 last_login TIMESTAMP,
                 total_input_tokens BIGINT DEFAULT 0,
@@ -47,7 +47,7 @@ def create_users_table():
             )
         """))
         conn.execute(text("""
-            UPDATE users SET access_scope = 'receivable,payable,sales_tax,stock_p1,stock_p3,sale_order_p1,sale_order_p3,material_availability'
+            UPDATE users SET access_scope = 'receivable,payable,sales_tax,stock_p1,stock_p3,sale_order_p1,sale_order_p3,material_availability,material_availability_pt3'
             WHERE access_scope = 'both'
         """))
         # Migrate existing users table if columns don't exist yet
