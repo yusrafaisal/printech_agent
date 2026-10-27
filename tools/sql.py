@@ -1341,7 +1341,7 @@ product_bom_pt3 — maps each PT-3 finished product to its raw material with dim
 
 stock_p3 — current Item Trial Balance for Plant 3
   item_code      TEXT   — raw material code
-  item_name      TEXT   — raw material description (used for fuzzy matching)
+  item_description TEXT — raw material description (used for fuzzy matching)
   closing_kg     FLOAT  — current available stock in kg
   item_group     TEXT   — e.g. "BOARD ONE NATURAL", "PAPER", "PLATES"
   sub_category   TEXT   — e.g. "Board", "Paper", "Chemicals & Others"
@@ -1351,8 +1351,8 @@ stock_p3 — current Item Trial Balance for Plant 3
 KEY DIFFERENCE FROM PT-1:
   No mat_code join — product_bom_pt3 has no material code.
   Matching is done at query time via tiered fuzzy strategy:
-    Tier 1: pg_trgm similarity on material_name vs item_name  (threshold 0.15)
-    Tier 2: keyword from material_name found in item_name (ILIKE)
+    Tier 1: pg_trgm similarity on material_name vs item_description (threshold 0.15)
+    Tier 2: keyword from material_name found in item_description (ILIKE)
     Tier 3: item_group category fallback based on material type
 
 GSM formula (when order qty provided):
@@ -1394,15 +1394,15 @@ def _match_stock_p3_for_material(engine, material_name: str):
     """
     from sqlalchemy import text
 
-    # ── Tier 1: pg_trgm fuzzy on item_name ───────────────────────────────
+    # ── Tier 1: pg_trgm fuzzy on item_description ────────────────────────
     sql_t1 = text("""
-        SELECT item_code, item_name,
+        SELECT item_code, item_description AS item_name,
                COALESCE(SUM(CASE WHEN row_type = 'item' THEN closing_kg ELSE 0 END), 0)
                    AS total_closing_kg,
-               similarity(LOWER(item_name), LOWER(:mat)) AS sim
+               similarity(LOWER(item_description), LOWER(:mat)) AS sim
         FROM stock_p3
-        WHERE similarity(LOWER(item_name), LOWER(:mat)) > 0.15
-        GROUP BY item_code, item_name
+        WHERE similarity(LOWER(item_description), LOWER(:mat)) > 0.15
+        GROUP BY item_code, item_description
         ORDER BY sim DESC
         LIMIT 5
     """)
@@ -1411,7 +1411,7 @@ def _match_stock_p3_for_material(engine, material_name: str):
     if t1:
         return [dict(r._mapping) for r in t1], 1
 
-    # ── Tier 2: keyword ILIKE in item_name ───────────────────────────────
+    # ── Tier 2: keyword ILIKE in item_description ─────────────────────────
     # Try each word in material_name that is >3 chars, longest first
     keywords = sorted(
         [w for w in material_name.upper().split() if len(w) > 3],
@@ -1419,12 +1419,12 @@ def _match_stock_p3_for_material(engine, material_name: str):
     )
     for kw in keywords:
         sql_t2 = text("""
-            SELECT item_code, item_name,
+            SELECT item_code, item_description AS item_name,
                    COALESCE(SUM(CASE WHEN row_type = 'item' THEN closing_kg ELSE 0 END), 0)
                        AS total_closing_kg
             FROM stock_p3
-            WHERE UPPER(item_name) LIKE :kw
-            GROUP BY item_code, item_name
+            WHERE UPPER(item_description) LIKE :kw
+            GROUP BY item_code, item_description
             ORDER BY total_closing_kg DESC
             LIMIT 5
         """)
@@ -1447,12 +1447,12 @@ def _match_stock_p3_for_material(engine, material_name: str):
     )
     if category:
         sql_t3 = text("""
-            SELECT item_code, item_name,
+            SELECT item_code, item_description AS item_name,
                    COALESCE(SUM(CASE WHEN row_type = 'item' THEN closing_kg ELSE 0 END), 0)
                        AS total_closing_kg
             FROM stock_p3
             WHERE UPPER(item_group) LIKE :cat
-            GROUP BY item_code, item_name
+            GROUP BY item_code, item_description
             ORDER BY total_closing_kg DESC
             LIMIT 5
         """)
@@ -1617,21 +1617,21 @@ def check_material_availability_pt3(engine, product_name_or_code: str, order_qty
 
 def search_stock_p3_direct(engine, query: str, limit: int = 8):
     """
-    Direct fuzzy search of stock_p3 by item_name.
+    Direct fuzzy search of stock_p3 by item_description.
     Used by the find_stock_material tool for user-initiated stock lookups.
     """
     from sqlalchemy import text
 
     sql = text("""
-        SELECT item_code, item_name,
+        SELECT item_code, item_description AS item_name,
                COALESCE(SUM(CASE WHEN row_type = 'item' THEN closing_kg ELSE 0 END), 0)
                    AS total_closing_kg,
                item_group, sub_category,
-               similarity(LOWER(item_name), LOWER(:q)) AS sim
+               similarity(LOWER(item_description), LOWER(:q)) AS sim
         FROM stock_p3
-        WHERE similarity(LOWER(item_name), LOWER(:q)) > 0.05
-           OR LOWER(item_name) LIKE LOWER(:like)
-        GROUP BY item_code, item_name, item_group, sub_category
+        WHERE similarity(LOWER(item_description), LOWER(:q)) > 0.05
+           OR LOWER(item_description) LIKE LOWER(:like)
+        GROUP BY item_code, item_description, item_group, sub_category
         ORDER BY sim DESC
         LIMIT :lim
     """)
@@ -1669,13 +1669,13 @@ def find_substitute_materials_pt3(engine, material_name: str):
             return material_name, []
         kw = keywords[0]
         sql_kw = text("""
-            SELECT item_code, item_name,
+            SELECT item_code, item_description AS item_name,
                    COALESCE(SUM(CASE WHEN row_type = 'item' THEN closing_kg ELSE 0 END), 0)
                        AS total_closing_kg,
                    item_group
             FROM stock_p3
-            WHERE UPPER(item_name) LIKE :kw
-            GROUP BY item_code, item_name, item_group
+            WHERE UPPER(item_description) LIKE :kw
+            GROUP BY item_code, item_description, item_group
             HAVING SUM(CASE WHEN row_type = 'item' THEN closing_kg ELSE 0 END) > 0
             ORDER BY total_closing_kg DESC
             LIMIT 8
@@ -1686,13 +1686,13 @@ def find_substitute_materials_pt3(engine, material_name: str):
 
     # Search by item_group
     sql_sub = text("""
-        SELECT item_code, item_name,
+        SELECT item_code, item_description AS item_name,
                COALESCE(SUM(CASE WHEN row_type = 'item' THEN closing_kg ELSE 0 END), 0)
                    AS total_closing_kg,
                item_group
         FROM stock_p3
         WHERE UPPER(item_group) LIKE :grp
-        GROUP BY item_code, item_name, item_group
+        GROUP BY item_code, item_description, item_group
         HAVING SUM(CASE WHEN row_type = 'item' THEN closing_kg ELSE 0 END) > 0
         ORDER BY total_closing_kg DESC
         LIMIT 8
