@@ -95,7 +95,7 @@ async def lifespan(app):
     yield
     scheduler.shutdown()
 
-app = FastAPI(title="PrintTech Financial Agent", lifespan=lifespan)
+app = FastAPI(title="PrintTech Agent", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS, allow_methods=["*"], allow_headers=["*"])
 
 app.include_router(auth_router)

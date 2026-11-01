@@ -1532,7 +1532,16 @@ def _match_stock_p3_for_material(engine, material_name: str,
 
         # Sort by combined score descending
         name_candidates.sort(key=lambda x: x["combined_score"], reverse=True)
-        return name_candidates[:5], 1
+
+        # If we have BOM dimensions, reject candidates where dim_score is too low
+        # (name matched but dimensions are completely wrong — don't trust it)
+        if has_dims:
+            good = [c for c in name_candidates if c["dim_score"] >= 0.1]
+            if good:
+                return good[:5], 1
+            # All name candidates had bad dimension scores — fall through to Tier 2
+        else:
+            return name_candidates[:5], 1
 
     # ── Tier 2: Dimension-only match across category ──────────────────────
     if has_dims:
@@ -1615,19 +1624,46 @@ def _match_stock_p3_for_material(engine, material_name: str,
         sql_t3 = text("""
             SELECT item_code, item_description AS item_name,
                    COALESCE(SUM(CASE WHEN row_type = 'item' THEN closing ELSE 0 END), 0)
-                       AS total_closing_kg,
-                   0.0 AS sim, 0.0 AS dim_score, 0.0 AS combined_score,
-                   NULL AS parsed_width, NULL AS parsed_height, NULL AS parsed_gsm
+                       AS total_closing_kg
             FROM stock_p3
             WHERE UPPER(item_group) LIKE :cat
             GROUP BY item_code, item_description
-            ORDER BY total_closing_kg DESC
-            LIMIT 5
+            LIMIT 200
         """)
         with engine.connect() as conn:
-            t3 = conn.execute(sql_t3, {"cat": f"%{category}%"}).fetchall()
-        if t3:
-            return [dict(r._mapping) for r in t3], 3
+            t3_rows = conn.execute(sql_t3, {"cat": f"%{category}%"}).fetchall()
+
+        if t3_rows:
+            if has_dims:
+                # Sort by dimension distance if BOM dims available
+                t3_scored = []
+                for r in t3_rows:
+                    sw, sh, sg = _parse_dims_from_description(r[1])
+                    dist = _dimension_distance(bom_width, bom_height, bom_gsm, sw, sh, sg)
+                    t3_scored.append({
+                        "item_code":        r[0],
+                        "item_name":        r[1],
+                        "total_closing_kg": float(r[2]),
+                        "parsed_width":     sw,
+                        "parsed_height":    sh,
+                        "parsed_gsm":       sg,
+                        "dim_score":        0.0,
+                        "combined_score":   0.0,
+                        "sim":              0.0,
+                        "_dist":            dist,
+                    })
+                t3_scored.sort(key=lambda x: x["_dist"])
+                return t3_scored[:5], 3
+            else:
+                # No dims — fall back to most stocked
+                result = [{"item_code": r[0], "item_name": r[1],
+                           "total_closing_kg": float(r[2]),
+                           "parsed_width": None, "parsed_height": None,
+                           "parsed_gsm": None, "dim_score": 0.0,
+                           "combined_score": 0.0, "sim": 0.0}
+                          for r in t3_rows]
+                result.sort(key=lambda x: x["total_closing_kg"], reverse=True)
+                return result[:5], 3
 
     return [], 3
 
@@ -1756,7 +1792,7 @@ def check_material_availability_pt3(engine, product_name_or_code: str, order_qty
             "matched_item_name": matched_name,
             "match_tier":        tier,
             "dim_score":         round(dim_score, 2),
-            "alt_matches":       [dict(m) for m in stock_matches[1:3]],
+            "alt_matches":       [dict(m) for m in stock_matches[1:5]],  # up to 4 alts (5 total)
             "closing_stock_kg":  stock_kg,
             "sufficient":        sufficient,
         })

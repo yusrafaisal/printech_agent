@@ -219,13 +219,16 @@ def build_tools(session_key: str):
                 f"{req_str} {stock_kg:>10,.2f}  {status}"
             )
 
-            # Show alt matches for uncertain tiers
-            if m["match_tier"] > 1 and m.get("alt_matches"):
-                lines.append("  ↳ Other possible matches:")
-                for alt in m["alt_matches"]:
+            # Always show all ranked options (best → worst)
+            all_alts = m.get("alt_matches") or []
+            if all_alts:
+                lines.append("  ↳ Other options (ranked best → worst):")
+                for i, alt in enumerate(all_alts, 2):
+                    alt_dim   = f"{alt['dim_score']:.0%}" if alt.get("dim_score") else "—"
+                    alt_stock = float(alt.get("total_closing_kg") or 0)
+                    alt_name  = (alt.get("item_name") or "")[:40]
                     lines.append(
-                        f"     • {alt['item_name']} — "
-                        f"{float(alt['total_closing_kg'] or 0):,.2f} kg"
+                        f"     {i}. {alt_name:<40} | Dim: {alt_dim:>4} | Stock: {alt_stock:>10,.2f} kg"
                     )
 
         lines.append("")
