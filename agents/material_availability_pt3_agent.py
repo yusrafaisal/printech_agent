@@ -187,17 +187,22 @@ def build_tools(session_key: str):
 
         header = (
             f"{'Material (BOM)':<28} {'GSM':>6} "
-            f"{'Matched Stock Item':<32} {'Tier':>4} "
+            f"{'Matched Stock Item':<32} {'Tier':>4} {'Dim%':>6} "
             f"{'Req kg':>10} {'Stock kg':>10}  Status"
         )
         lines.append(header)
         lines.append("-" * 100)
 
         for m in result["materials"]:
-            tier_label  = f"T{m['match_tier']}" + ("⚠" if m["match_tier"] > 1 else "")
+            is_nearest_only = m["match_tier"] == 2 and m.get("dim_score", 0) == 0.0
+            tier_label   = (
+                "T2~" if is_nearest_only else
+                f"T{m['match_tier']}" + ("⚠" if m["match_tier"] > 1 else "")
+            )
             matched_name = (m["matched_item_name"] or "❌ No match found")[:30]
-            req_str     = f"{m['required_kg']:>10,.2f}" if m["required_kg"] is not None else f"{'—':>10}"
-            stock_kg    = m["closing_stock_kg"]
+            req_str      = f"{m['required_kg']:>10,.2f}" if m["required_kg"] is not None else f"{'—':>10}"
+            stock_kg     = m["closing_stock_kg"]
+            dim_str      = f"{m['dim_score']:.0%}" if m.get("dim_score") else "—"
 
             if not m["matched_item_name"]:
                 status = "❌ NO MATCH"
@@ -210,7 +215,7 @@ def build_tools(session_key: str):
 
             lines.append(
                 f"{(m['material_name'] or ''):<28} {(m['gsm'] or 0):>6.0f} "
-                f"{matched_name:<32} {tier_label:>4} "
+                f"{matched_name:<32} {tier_label:>4} {dim_str:>6} "
                 f"{req_str} {stock_kg:>10,.2f}  {status}"
             )
 
@@ -243,10 +248,17 @@ def build_tools(session_key: str):
                     )
 
         uncertain = [m for m in result["materials"] if m["match_tier"] > 1 and m["matched_item_name"]]
-        if uncertain:
+        nearest_only = [m for m in result["materials"] if m["match_tier"] == 2 and m.get("dim_score", 0) == 0.0 and m["matched_item_name"]]
+        if nearest_only:
             lines.append("")
             lines.append(
-                "⚠️  Note: One or more materials matched by keyword/category (T2⚠/T3⚠). "
+                "⚠️  T2~ = nearest available dimensions (outside tolerance) — "
+                "no exact match found. Must verify with store before use."
+            )
+        elif uncertain:
+            lines.append("")
+            lines.append(
+                "⚠️  T2⚠/T3⚠ = matched by keyword/category. "
                 "Please verify matched stock items with the store before confirming."
             )
 
