@@ -1343,417 +1343,288 @@ stock_p3 — current Item Trial Balance for Plant 3
   item_code        TEXT   — raw material code
   item_description TEXT   — raw material description e.g. "Board One 14.75x27.25 - 300"
   closing          FLOAT  — current available stock in kg
-  item_group       TEXT   — e.g. "BOARD ONE NATURAL", "PAPER", "PLATES"
-  sub_category     TEXT   — e.g. "Board", "Paper", "Chemicals & Others"
-  row_type         TEXT   — filter to 'item' only
-  (one item_code may have multiple GRN-level rows — always SUM(closing))
+  item_group       TEXT   — supplier/brand name e.g. "BOARD ONE NATURAL", "BOHI", "BULLEHSHAH"
+  sub_category     TEXT   — material type e.g. "Board", "Paper", "Films" ← use for category filtering
+  row_type         TEXT   — filter to 'item' only (one item_code may have multiple GRN rows)
 
 KEY DIFFERENCE FROM PT-1:
   No mat_code join — product_bom_pt3 has no material code.
   Matching is tiered:
-    Tier 1: Candidates found by pg_trgm name similarity OR keyword ILIKE,
-            then re-ranked by dimension proximity (width, height, gsm parsed
-            from item_description pattern "Name WxH - GSM")
-    Tier 2: Dimension-only match — parse all stock descriptions and find
-            nearest width/height/gsm regardless of name
-    Tier 3: item_group category fallback
+    Tier 1: pg_trgm name similarity OR keyword ILIKE candidates,
+            re-ranked by dimension proximity (WxH-GSM parsed from item_description)
+    Tier 2: Pure dimension match across sub_category stocks
+    Tier 3: sub_category fallback sorted by dimension distance
 
 GSM formula (when order qty provided):
-  If a product has multiple BOM rows:
-    total_gsm    = SUM(gsm) across all rows for the product
-    required_kg  = (material_gsm / total_gsm) × order_qty_kg
-  If only one row:
-    required_kg  = order_qty_kg
+  total_gsm    = SUM(gsm) across all BOM rows for the product
+  required_kg  = (material_gsm / total_gsm) × order_qty_kg
+  (if single material: required_kg = order_qty_kg)
 
 Sufficiency: SUM(stock_p3.closing) >= required_kg
 """
 
-# ── Category map for Tier 3 fallback ─────────────────────────────────────────
+import re
+from sqlalchemy import text
+
+# ── Constants ─────────────────────────────────────────────────────────────────
+_DIM_TOLERANCE = 0.20   # ±20% for dimension score
+_MM_TO_INCH    = 1 / 25.4  # BOM dims in mm, stock descriptions in inches
+
+# BOM material_name keyword → stock_p3.sub_category
 _PT3_MATERIAL_CATEGORY_MAP = {
-    "board":   "BOARD",
-    "duplex":  "BOARD",
-    "bleach":  "BOARD",
-    "polo":    "BOARD",
-    "kraft":   "PAPER",
-    "paper":   "PAPER",
-    "ncr":     "PAPER",
-    "art":     "PAPER",
+    "board":  "Board",
+    "duplex": "Board",
+    "bleach": "Board",
+    "polo":   "Board",
+    "kraft":  "Paper",
+    "paper":  "Paper",
+    "ncr":    "Paper",
+    "art":    "Paper",
+    "film":   "Films",
+    "films":  "Films",
 }
 
-# Dimension tolerance: ±20% (loose because BOM dims are in mm, stock dims are in inches)
-# BOM width/height are in mm; stock descriptions use inches.
-# 1 inch = 25.4 mm — conversion applied before comparison.
-_DIM_TOLERANCE = 0.20
-_MM_TO_INCH = 1 / 25.4
+# Reusable SQL snippet for summing stock per item
+_STOCK_SUM = "COALESCE(SUM(CASE WHEN row_type = 'item' THEN closing ELSE 0 END), 0)"
 
 
-def _parse_dims_from_description(desc: str):
-    """
-    Parse width, height, gsm from stock item_description strings like:
-      "Board One 14.75x27.25 - 300"
-      "Art Paper 20x30 - 115 chenming gloss"
-      "Board One 14.75x27.25 - 300"
-    Returns (width_inch, height_inch, gsm) or (None, None, None) if no match.
-    """
-    import re
-    # Pattern: two numbers separated by x, optionally followed by - and a number
-    m = re.search(r'(\d+(?:\.\d+)?)\s*[xX×]\s*(\d+(?:\.\d+)?)(?:\s*[-–]\s*(\d+(?:\.\d+)?))?', desc)
+# ── Dimension helpers ─────────────────────────────────────────────────────────
+
+def _parse_dims(desc: str):
+    """Parse (width_inch, height_inch, gsm) from 'Name WxH - GSM' descriptions."""
+    m = re.search(
+        r'(\d+(?:\.\d+)?)\s*[xX×]\s*(\d+(?:\.\d+)?)(?:\s*[-–]\s*(\d+(?:\.\d+)?))?',
+        desc or ""
+    )
     if not m:
         return None, None, None
-    w = float(m.group(1))
-    h = float(m.group(2))
-    g = float(m.group(3)) if m.group(3) else None
-    return w, h, g
+    return float(m.group(1)), float(m.group(2)), (float(m.group(3)) if m.group(3) else None)
 
 
-def _dimension_score(bom_w_mm, bom_h_mm, bom_gsm, stock_w_inch, stock_h_inch, stock_gsm):
+def _dim_score(bom_w_mm, bom_h_mm, bom_gsm, sw, sh, sg):
     """
-    Returns a score 0.0–1.0 based on how close stock dimensions are to BOM dimensions.
-    BOM is in mm, stock is in inches — convert BOM to inches first.
-    Higher = better match. Returns 0 if all dims are None/missing.
+    Score 0–1 for how close stock dims (inches) are to BOM dims (mm).
+    Higher = better. 0 = outside tolerance or no dims to compare.
     """
     scores = []
-
-    if bom_w_mm and stock_w_inch:
-        bom_w_inch = bom_w_mm * _MM_TO_INCH
-        diff = abs(bom_w_inch - stock_w_inch) / max(bom_w_inch, 0.001)
-        scores.append(max(0.0, 1.0 - diff / _DIM_TOLERANCE))
-
-    if bom_h_mm and stock_h_inch:
-        bom_h_inch = bom_h_mm * _MM_TO_INCH
-        diff = abs(bom_h_inch - stock_h_inch) / max(bom_h_inch, 0.001)
-        scores.append(max(0.0, 1.0 - diff / _DIM_TOLERANCE))
-
-    if bom_gsm and stock_gsm:
-        diff = abs(bom_gsm - stock_gsm) / max(bom_gsm, 0.001)
-        scores.append(max(0.0, 1.0 - diff / _DIM_TOLERANCE))
-
+    for bom_mm, stock_in in [(bom_w_mm, sw), (bom_h_mm, sh)]:
+        if bom_mm and stock_in:
+            bom_in = bom_mm * _MM_TO_INCH
+            scores.append(max(0.0, 1.0 - abs(bom_in - stock_in) / max(bom_in, 0.001) / _DIM_TOLERANCE))
+    if bom_gsm and sg:
+        scores.append(max(0.0, 1.0 - abs(bom_gsm - sg) / max(bom_gsm, 0.001) / _DIM_TOLERANCE))
     return sum(scores) / len(scores) if scores else 0.0
 
 
-def _dimension_distance(bom_w_mm, bom_h_mm, bom_gsm, stock_w_inch, stock_h_inch, stock_gsm):
+def _dim_dist(bom_w_mm, bom_h_mm, bom_gsm, sw, sh, sg):
     """
-    Returns total relative distance across available dimensions (lower = closer).
-    Used as a last-resort sort key when no item scores above 0 in _dimension_score.
-    Converts BOM mm to inches before comparing.
-    Returns infinity if no dimensions available to compare.
+    Raw dimension distance (lower = closer). Used for last-resort nearest sort.
+    Returns inf if no dims available to compare.
     """
     dists = []
-    if bom_w_mm and stock_w_inch:
-        bom_w_inch = bom_w_mm * _MM_TO_INCH
-        dists.append(abs(bom_w_inch - stock_w_inch) / max(bom_w_inch, 0.001))
-    if bom_h_mm and stock_h_inch:
-        bom_h_inch = bom_h_mm * _MM_TO_INCH
-        dists.append(abs(bom_h_inch - stock_h_inch) / max(bom_h_inch, 0.001))
-    if bom_gsm and stock_gsm:
-        dists.append(abs(bom_gsm - stock_gsm) / max(bom_gsm, 0.001))
+    for bom_mm, stock_in in [(bom_w_mm, sw), (bom_h_mm, sh)]:
+        if bom_mm and stock_in:
+            bom_in = bom_mm * _MM_TO_INCH
+            dists.append(abs(bom_in - stock_in) / max(bom_in, 0.001))
+    if bom_gsm and sg:
+        dists.append(abs(bom_gsm - sg) / max(bom_gsm, 0.001))
     return sum(dists) / len(dists) if dists else float("inf")
 
+
+def _score_and_sort(rows, bom_w, bom_h, bom_gsm, name_sim_key="sim"):
+    """
+    Enrich a list of stock row dicts with parsed dims + dim_score + combined_score,
+    then sort best-first. Mutates rows in place, returns them.
+    combined_score = 0.4 * name_sim + 0.6 * dim_score
+    """
+    has_dims = any(x and x > 0 for x in [bom_w, bom_h, bom_gsm])
+    for r in rows:
+        sw, sh, sg = _parse_dims(r["item_name"])
+        r["parsed_width"]  = sw
+        r["parsed_height"] = sh
+        r["parsed_gsm"]    = sg
+        r["dim_score"]     = _dim_score(bom_w, bom_h, bom_gsm, sw, sh, sg) if has_dims else 0.0
+        sim = float(r.get(name_sim_key) or 0)
+        r["combined_score"] = 0.4 * sim + 0.6 * r["dim_score"] if has_dims else sim
+    rows.sort(key=lambda x: x["combined_score"], reverse=True)
+    return rows
+
+
+def _sub_category_for(material_name: str):
+    """Return the stock_p3.sub_category that matches this BOM material_name, or None."""
+    lower = material_name.lower()
+    return next((v for k, v in _PT3_MATERIAL_CATEGORY_MAP.items() if k in lower), None)
+
+
+def _fetch_stock_rows(engine, sql_str, params):
+    """Run a query and return list of dicts."""
+    with engine.connect() as conn:
+        return [dict(r._mapping) for r in conn.execute(text(sql_str), params).fetchall()]
+
+
+# ── Core matching ─────────────────────────────────────────────────────────────
 
 def _match_stock_p3_for_material(engine, material_name: str,
                                   bom_width=None, bom_height=None, bom_gsm=None):
     """
-    Tiered matching of a BOM material_name + dimensions to stock_p3 items.
-
-    Strategy:
-      Tier 1: Get name candidates (pg_trgm OR keyword ILIKE), then re-rank
-              by dimension proximity (parse WxH-GSM from item_description).
-              Best combined score wins.
-      Tier 2: If no name candidates, find nearest dimensions across ALL stock items
-              in the same category — pure dimension match.
-      Tier 3: Category fallback (item_group) ordered by stock qty.
-
-    Returns: (matches, tier)
-      matches — list of dicts with item_code, item_name, total_closing_kg,
-                parsed_width, parsed_height, parsed_gsm, dim_score
-      tier    — 1, 2, or 3
+    Tiered match of a BOM material_name + dims to stock_p3 items.
+    Returns (matches, tier) — matches are dicts sorted best → worst.
     """
-    from sqlalchemy import text
+    has_dims = any(x and x > 0 for x in [bom_width, bom_height, bom_gsm])
+    sub_cat  = _sub_category_for(material_name)
 
-    has_dims = any(x is not None and x > 0 for x in [bom_width, bom_height, bom_gsm])
-
-    # ── Step 1: Get name candidates (fuzzy OR keyword) ────────────────────
-    sql_name = text("""
+    # ── Tier 1a: pg_trgm fuzzy name ───────────────────────────────────────
+    candidates = _fetch_stock_rows(engine, f"""
         SELECT item_code, item_description AS item_name,
-               COALESCE(SUM(CASE WHEN row_type = 'item' THEN closing ELSE 0 END), 0)
-                   AS total_closing_kg,
+               {_STOCK_SUM} AS total_closing_kg,
                similarity(LOWER(item_description), LOWER(:mat)) AS sim
         FROM stock_p3
         WHERE similarity(LOWER(item_description), LOWER(:mat)) > 0.10
         GROUP BY item_code, item_description
-        ORDER BY sim DESC
-        LIMIT 20
-    """)
-    with engine.connect() as conn:
-        name_candidates = conn.execute(sql_name, {"mat": material_name}).fetchall()
-    name_candidates = [dict(r._mapping) for r in name_candidates]
+        ORDER BY sim DESC LIMIT 20
+    """, {"mat": material_name})
 
-    # If name fuzzy failed, try keyword ILIKE
-    if not name_candidates:
-        keywords = sorted(
-            [w for w in material_name.upper().split() if len(w) > 3],
-            key=len, reverse=True
-        )
+    # ── Tier 1b: keyword ILIKE if fuzzy found nothing ─────────────────────
+    if not candidates:
+        keywords = sorted([w for w in material_name.upper().split() if len(w) > 3],
+                          key=len, reverse=True)
         for kw in keywords:
-            sql_kw = text("""
+            candidates = _fetch_stock_rows(engine, f"""
                 SELECT item_code, item_description AS item_name,
-                       COALESCE(SUM(CASE WHEN row_type = 'item' THEN closing ELSE 0 END), 0)
-                           AS total_closing_kg,
-                       0.0 AS sim
+                       {_STOCK_SUM} AS total_closing_kg, 0.0 AS sim
                 FROM stock_p3
                 WHERE UPPER(item_description) LIKE :kw
                 GROUP BY item_code, item_description
-                ORDER BY total_closing_kg DESC
-                LIMIT 20
-            """)
-            with engine.connect() as conn:
-                kw_rows = conn.execute(sql_kw, {"kw": f"%{kw}%"}).fetchall()
-            if kw_rows:
-                name_candidates = [dict(r._mapping) for r in kw_rows]
+                ORDER BY total_closing_kg DESC LIMIT 20
+            """, {"kw": f"%{kw}%"})
+            if candidates:
                 break
 
-    # ── Step 2: Re-rank name candidates by dimension score ────────────────
-    if name_candidates:
-        for c in name_candidates:
-            sw, sh, sg = _parse_dims_from_description(c["item_name"])
-            c["parsed_width"]  = sw
-            c["parsed_height"] = sh
-            c["parsed_gsm"]    = sg
-
-            if has_dims:
-                c["dim_score"] = _dimension_score(
-                    bom_width, bom_height, bom_gsm, sw, sh, sg
-                )
-                # Combined score: 40% name similarity + 60% dimension match
-                c["combined_score"] = 0.4 * float(c["sim"]) + 0.6 * c["dim_score"]
-            else:
-                c["dim_score"]      = 0.0
-                c["combined_score"] = float(c["sim"])
-
-        # Sort by combined score descending
-        name_candidates.sort(key=lambda x: x["combined_score"], reverse=True)
-
-        # If we have BOM dimensions, reject candidates where dim_score is too low
-        # (name matched but dimensions are completely wrong — don't trust it)
+    # Score + filter by dim_score if we have BOM dims
+    if candidates:
+        _score_and_sort(candidates, bom_width, bom_height, bom_gsm)
         if has_dims:
-            good = [c for c in name_candidates if c["dim_score"] >= 0.1]
+            good = [c for c in candidates if c["dim_score"] >= 0.1]
             if good:
                 return good[:5], 1
-            # All name candidates had bad dimension scores — fall through to Tier 2
+            # Name matched but dims all wrong — fall through to Tier 2
         else:
-            return name_candidates[:5], 1
+            return candidates[:5], 1
 
-    # ── Tier 2: Dimension-only match across category ──────────────────────
+    # ── Tier 2: dimension-only across sub_category (or all if no category) ─
     if has_dims:
-        mat_lower = material_name.lower()
-        category = next(
-            (v for k, v in _PT3_MATERIAL_CATEGORY_MAP.items() if k in mat_lower),
-            None
-        )
-        cat_filter = f"AND UPPER(item_group) LIKE '%{category}%'" if category else ""
-
-        sql_all = text(f"""
+        cat_filter = "AND sub_category ILIKE :cat" if sub_cat else ""
+        params = {"cat": f"%{sub_cat}%"} if sub_cat else {}
+        all_rows = _fetch_stock_rows(engine, f"""
             SELECT item_code, item_description AS item_name,
-                   COALESCE(SUM(CASE WHEN row_type = 'item' THEN closing ELSE 0 END), 0)
-                       AS total_closing_kg
+                   {_STOCK_SUM} AS total_closing_kg, 0.0 AS sim
             FROM stock_p3
-            WHERE item_description ~ '[0-9]+\.?[0-9]*[xX][0-9]+\.?[0-9]*'
+            WHERE item_description ~ '[0-9]+\\.?[0-9]*[xX][0-9]+\\.?[0-9]*'
             {cat_filter}
-            GROUP BY item_code, item_description
-            HAVING COALESCE(SUM(CASE WHEN row_type = 'item' THEN closing ELSE 0 END), 0) >= 0
-            LIMIT 200
-        """)
-        with engine.connect() as conn:
-            all_rows = conn.execute(sql_all).fetchall()
+            GROUP BY item_code, item_description LIMIT 200
+        """, params)
 
-        scored = []
-        for r in all_rows:
-            sw, sh, sg = _parse_dims_from_description(r[1])
-            ds = _dimension_score(bom_width, bom_height, bom_gsm, sw, sh, sg)
-            if ds > 0:
-                scored.append({
-                    "item_code":        r[0],
-                    "item_name":        r[1],
-                    "total_closing_kg": float(r[2]),
-                    "parsed_width":     sw,
-                    "parsed_height":    sh,
-                    "parsed_gsm":       sg,
-                    "dim_score":        ds,
-                    "combined_score":   ds,
-                    "sim":              0.0,
-                })
-
+        _score_and_sort(all_rows, bom_width, bom_height, bom_gsm)
+        scored = [r for r in all_rows if r["dim_score"] > 0]
         if scored:
-            scored.sort(key=lambda x: x["combined_score"], reverse=True)
             return scored[:5], 2
 
-        # ── Tier 2b: Nearest by raw dimension distance (no score threshold) ──
-        # all_rows had parseable dimensions but none scored > 0 (too far out of
-        # tolerance). Return the closest ones anyway — better than category fallback.
-        if all_rows:
-            nearest = []
-            for r in all_rows:
-                sw, sh, sg = _parse_dims_from_description(r[1])
-                dist = _dimension_distance(bom_width, bom_height, bom_gsm, sw, sh, sg)
-                if dist < float("inf"):
-                    nearest.append({
-                        "item_code":        r[0],
-                        "item_name":        r[1],
-                        "total_closing_kg": float(r[2]),
-                        "parsed_width":     sw,
-                        "parsed_height":    sh,
-                        "parsed_gsm":       sg,
-                        "dim_score":        0.0,   # beyond tolerance but nearest available
-                        "combined_score":   0.0,
-                        "sim":              0.0,
-                    })
-            if nearest:
-                nearest.sort(key=lambda x: _dimension_distance(
-                    bom_width, bom_height, bom_gsm,
-                    x["parsed_width"], x["parsed_height"], x["parsed_gsm"]
-                ))
-                return nearest[:5], 2
+        # Tier 2b: nearest by raw distance — no threshold
+        nearest = [r for r in all_rows if r.get("parsed_width") or r.get("parsed_gsm")]
+        nearest.sort(key=lambda r: _dim_dist(
+            bom_width, bom_height, bom_gsm,
+            r["parsed_width"], r["parsed_height"], r["parsed_gsm"]
+        ))
+        if nearest:
+            return nearest[:5], 2
 
-    # ── Tier 3: Category fallback ─────────────────────────────────────────
-    mat_lower = material_name.lower()
-    category = next(
-        (v for k, v in _PT3_MATERIAL_CATEGORY_MAP.items() if k in mat_lower),
-        None
-    )
-    if category:
-        sql_t3 = text("""
+    # ── Tier 3: sub_category fallback sorted by dimension distance ─────────
+    if sub_cat:
+        t3_rows = _fetch_stock_rows(engine, f"""
             SELECT item_code, item_description AS item_name,
-                   COALESCE(SUM(CASE WHEN row_type = 'item' THEN closing ELSE 0 END), 0)
-                       AS total_closing_kg
+                   {_STOCK_SUM} AS total_closing_kg, 0.0 AS sim
             FROM stock_p3
-            WHERE UPPER(item_group) LIKE :cat
-            GROUP BY item_code, item_description
-            LIMIT 200
-        """)
-        with engine.connect() as conn:
-            t3_rows = conn.execute(sql_t3, {"cat": f"%{category}%"}).fetchall()
+            WHERE sub_category ILIKE :cat
+            GROUP BY item_code, item_description LIMIT 200
+        """, {"cat": f"%{sub_cat}%"})
 
         if t3_rows:
             if has_dims:
-                # Sort by dimension distance if BOM dims available
-                t3_scored = []
-                for r in t3_rows:
-                    sw, sh, sg = _parse_dims_from_description(r[1])
-                    dist = _dimension_distance(bom_width, bom_height, bom_gsm, sw, sh, sg)
-                    t3_scored.append({
-                        "item_code":        r[0],
-                        "item_name":        r[1],
-                        "total_closing_kg": float(r[2]),
-                        "parsed_width":     sw,
-                        "parsed_height":    sh,
-                        "parsed_gsm":       sg,
-                        "dim_score":        0.0,
-                        "combined_score":   0.0,
-                        "sim":              0.0,
-                        "_dist":            dist,
-                    })
-                t3_scored.sort(key=lambda x: x["_dist"])
-                return t3_scored[:5], 3
+                _score_and_sort(t3_rows, bom_width, bom_height, bom_gsm)
+                t3_rows.sort(key=lambda r: _dim_dist(
+                    bom_width, bom_height, bom_gsm,
+                    r["parsed_width"], r["parsed_height"], r["parsed_gsm"]
+                ))
             else:
-                # No dims — fall back to most stocked
-                result = [{"item_code": r[0], "item_name": r[1],
-                           "total_closing_kg": float(r[2]),
-                           "parsed_width": None, "parsed_height": None,
-                           "parsed_gsm": None, "dim_score": 0.0,
-                           "combined_score": 0.0, "sim": 0.0}
-                          for r in t3_rows]
-                result.sort(key=lambda x: x["total_closing_kg"], reverse=True)
-                return result[:5], 3
+                t3_rows.sort(key=lambda r: r["total_closing_kg"], reverse=True)
+            return t3_rows[:5], 3
 
     return [], 3
 
 
+# ── Public query functions ────────────────────────────────────────────────────
+
 def fuzzy_search_products_pt3(engine, query: str):
     """pg_trgm fuzzy search on product_bom_pt3.product_name. Returns top 10."""
-    from sqlalchemy import text
-    sql = text("""
+    rows = _fetch_stock_rows(engine, """
         SELECT DISTINCT product_code, product_name,
                similarity(LOWER(product_name), LOWER(:q)) AS score
         FROM product_bom_pt3
         WHERE similarity(LOWER(product_name), LOWER(:q)) > 0.08
            OR product_name ILIKE :like
-        ORDER BY score DESC
-        LIMIT 10
-    """)
-    with engine.connect() as conn:
-        rows = conn.execute(sql, {"q": query, "like": f"%{query}%"}).fetchall()
-    return [dict(r._mapping) for r in rows]
+        ORDER BY score DESC LIMIT 10
+    """, {"q": query, "like": f"%{query}%"})
+    return rows
 
 
 def get_materials_for_product_pt3(engine, product_name_or_code: str):
-    """Returns all product_bom_pt3 rows for a product."""
-    from sqlalchemy import text
+    """Returns all product_bom_pt3 rows for a product (best match only if name search)."""
+    is_code = product_name_or_code.strip().isdigit() and len(product_name_or_code.strip()) == 11
+    where   = "product_code = :val" if is_code else "product_name ILIKE :val"
+    param   = product_name_or_code.strip() if is_code else f"%{product_name_or_code.strip()}%"
 
-    if product_name_or_code.strip().isdigit() and len(product_name_or_code.strip()) == 11:
-        where = "product_code = :val"
-        param = product_name_or_code.strip()
-    else:
-        where = "product_name ILIKE :val"
-        param = f"%{product_name_or_code.strip()}%"
-
-    sql = text(f"""
+    rows = _fetch_stock_rows(engine, f"""
         SELECT product_code, product_name, material_name,
                width, height, gsm, ups, file_no, weight, is_active
         FROM product_bom_pt3
         WHERE {where}
         ORDER BY product_code
-    """)
-    with engine.connect() as conn:
-        rows = conn.execute(sql, {"val": param}).fetchall()
+    """, {"val": param})
 
-    if not rows:
-        return []
-
-    result = [dict(r._mapping) for r in rows]
-    if not product_name_or_code.strip().isdigit():
-        best_code = result[0]["product_code"]
-        result = [r for r in result if r["product_code"] == best_code]
-
-    return result
+    if not rows or is_code:
+        return rows
+    # Name search: clip to best-matching product only
+    best_code = rows[0]["product_code"]
+    return [r for r in rows if r["product_code"] == best_code]
 
 
 def check_material_availability_pt3(engine, product_name_or_code: str, order_qty_kg: float = None):
     """
-    Main PT-3 availability check with dimension-aware matching.
-    Passes BOM width/height/gsm into _match_stock_p3_for_material so
-    dimension proximity is factored into candidate ranking.
+    Main PT-3 availability check. Matches each BOM material to stock_p3
+    using dimension-aware tiered matching, then checks sufficiency.
     """
     bom_rows = get_materials_for_product_pt3(engine, product_name_or_code)
     if not bom_rows:
         return None
 
-    product_code = bom_rows[0]["product_code"]
-    product_name = bom_rows[0]["product_name"]
-
-    total_gsm = sum(float(r["gsm"] or 0) for r in bom_rows)
+    product_code    = bom_rows[0]["product_code"]
+    product_name    = bom_rows[0]["product_name"]
+    total_gsm       = sum(float(r["gsm"] or 0) for r in bom_rows)
     single_material = len(bom_rows) == 1
-
     missing, insufficient, mat_list = [], [], []
 
     for r in bom_rows:
         mat_name   = r["material_name"] or ""
         gsm_val    = float(r["gsm"] or 0)
-        bom_width  = r["width"]
-        bom_height = r["height"]
+        bom_w, bom_h = r["width"], r["height"]
 
-        # Required kg
         if order_qty_kg:
-            if single_material or total_gsm == 0:
-                required_kg = round(order_qty_kg, 2)
-            else:
-                required_kg = round((gsm_val / total_gsm) * order_qty_kg, 2)
+            required_kg = round(order_qty_kg if (single_material or not total_gsm)
+                                else (gsm_val / total_gsm) * order_qty_kg, 2)
         else:
             required_kg = None
 
-        # Match to stock_p3 — pass BOM dims for dimension-aware ranking
-        stock_matches, tier = _match_stock_p3_for_material(
-            engine, mat_name, bom_width, bom_height, gsm_val
-        )
+        stock_matches, tier = _match_stock_p3_for_material(engine, mat_name, bom_w, bom_h, gsm_val)
 
         if stock_matches:
             best         = stock_matches[0]
@@ -1762,22 +1633,16 @@ def check_material_availability_pt3(engine, product_name_or_code: str, order_qty
             matched_code = best["item_code"]
             dim_score    = best.get("dim_score", 0.0)
         else:
-            stock_kg     = 0.0
-            matched_name = None
-            matched_code = None
-            dim_score    = 0.0
+            stock_kg = 0.0; matched_name = matched_code = None; dim_score = 0.0
 
-        # Sufficiency
         if stock_kg <= 0:
             sufficient = False
             missing.append(mat_name)
         elif required_kg is not None and stock_kg < required_kg:
             sufficient = False
             insufficient.append({
-                "material":  mat_name,
-                "required":  required_kg,
-                "available": stock_kg,
-                "shortfall": round(required_kg - stock_kg, 2),
+                "material": mat_name, "required": required_kg,
+                "available": stock_kg, "shortfall": round(required_kg - stock_kg, 2),
             })
         else:
             sufficient = True
@@ -1785,19 +1650,17 @@ def check_material_availability_pt3(engine, product_name_or_code: str, order_qty
         mat_list.append({
             "material_name":     mat_name,
             "gsm":               gsm_val,
-            "width":             bom_width,
-            "height":            bom_height,
+            "width":             bom_w,
+            "height":            bom_h,
             "required_kg":       required_kg,
             "matched_item_code": matched_code,
             "matched_item_name": matched_name,
             "match_tier":        tier,
             "dim_score":         round(dim_score, 2),
-            "alt_matches":       [dict(m) for m in stock_matches[1:5]],  # up to 4 alts (5 total)
+            "alt_matches":       [dict(m) for m in stock_matches[1:5]],
             "closing_stock_kg":  stock_kg,
             "sufficient":        sufficient,
         })
-
-    all_ok = len(missing) == 0 and len(insufficient) == 0
 
     return {
         "product_code":            product_code,
@@ -1805,7 +1668,7 @@ def check_material_availability_pt3(engine, product_name_or_code: str, order_qty
         "order_qty_kg":            order_qty_kg,
         "total_gsm":               round(total_gsm, 4),
         "materials":               mat_list,
-        "all_materials_available": all_ok,
+        "all_materials_available": len(missing) == 0 and len(insufficient) == 0,
         "missing_materials":       missing,
         "insufficient_materials":  insufficient,
     }
@@ -1813,73 +1676,53 @@ def check_material_availability_pt3(engine, product_name_or_code: str, order_qty
 
 def search_stock_p3_direct(engine, query: str, limit: int = 8):
     """Direct fuzzy search of stock_p3 by item_description."""
-    from sqlalchemy import text
-    sql = text("""
+    return _fetch_stock_rows(engine, f"""
         SELECT item_code, item_description AS item_name,
-               COALESCE(SUM(CASE WHEN row_type = 'item' THEN closing ELSE 0 END), 0)
-                   AS total_closing_kg,
+               {_STOCK_SUM} AS total_closing_kg,
                item_group, sub_category,
                similarity(LOWER(item_description), LOWER(:q)) AS sim
         FROM stock_p3
         WHERE similarity(LOWER(item_description), LOWER(:q)) > 0.05
            OR LOWER(item_description) LIKE LOWER(:like)
-        GROUP BY item_code, item_description, item_group, sub_category
-        ORDER BY sim DESC
-        LIMIT :lim
-    """)
-    with engine.connect() as conn:
-        rows = conn.execute(sql, {"q": query, "like": f"%{query}%", "lim": limit}).fetchall()
-    return [dict(r._mapping) for r in rows]
+        GROUP BY item_code, item_description, sub_category, item_group
+        ORDER BY sim DESC LIMIT :lim
+    """, {"q": query, "like": f"%{query}%", "lim": limit})
 
 
 def find_substitute_materials_pt3(engine, material_name: str):
     """
-    Find substitute materials in stock_p3 for an out-of-stock PT-3 material.
-    Searches by item_group category, ordered by stock qty DESC.
-    Returns: (original_material_name, substitute_rows)
+    Find substitutes for an out-of-stock PT-3 material.
+    Reuses _match_stock_p3_for_material with no BOM dims — returns sub_category
+    matches ordered by stock qty. Returns (material_name, rows).
     """
-    from sqlalchemy import text
+    sub_cat = _sub_category_for(material_name)
 
-    mat_lower = material_name.lower()
-    item_group_filter = next(
-        (v for k, v in _PT3_MATERIAL_CATEGORY_MAP.items() if k in mat_lower),
-        None
-    )
-
-    if not item_group_filter:
-        keywords = [w for w in material_name.upper().split() if len(w) > 3]
-        if not keywords:
-            return material_name, []
-        kw = keywords[0]
-        sql_kw = text("""
+    if sub_cat:
+        rows = _fetch_stock_rows(engine, f"""
             SELECT item_code, item_description AS item_name,
-                   COALESCE(SUM(CASE WHEN row_type = 'item' THEN closing ELSE 0 END), 0)
-                       AS total_closing_kg,
-                   item_group
+                   {_STOCK_SUM} AS total_closing_kg, sub_category
             FROM stock_p3
-            WHERE UPPER(item_description) LIKE :kw
-            GROUP BY item_code, item_description, item_group
-            HAVING SUM(CASE WHEN row_type = 'item' THEN closing ELSE 0 END) > 0
-            ORDER BY total_closing_kg DESC
-            LIMIT 8
-        """)
-        with engine.connect() as conn:
-            rows = conn.execute(sql_kw, {"kw": f"%{kw}%"}).fetchall()
-        return material_name, [dict(r._mapping) for r in rows]
+            WHERE sub_category ILIKE :cat
+            GROUP BY item_code, item_description, sub_category
+            HAVING {_STOCK_SUM} > 0
+            ORDER BY total_closing_kg DESC LIMIT 8
+        """, {"cat": f"%{sub_cat}%"})
+    else:
+        # Keyword fallback
+        keywords = sorted([w for w in material_name.upper().split() if len(w) > 3],
+                          key=len, reverse=True)
+        rows = []
+        for kw in keywords:
+            rows = _fetch_stock_rows(engine, f"""
+                SELECT item_code, item_description AS item_name,
+                       {_STOCK_SUM} AS total_closing_kg, sub_category
+                FROM stock_p3
+                WHERE UPPER(item_description) LIKE :kw
+                GROUP BY item_code, item_description, sub_category
+                HAVING {_STOCK_SUM} > 0
+                ORDER BY total_closing_kg DESC LIMIT 8
+            """, {"kw": f"%{kw}%"})
+            if rows:
+                break
 
-    sql_sub = text("""
-        SELECT item_code, item_description AS item_name,
-               COALESCE(SUM(CASE WHEN row_type = 'item' THEN closing ELSE 0 END), 0)
-                   AS total_closing_kg,
-               item_group
-        FROM stock_p3
-        WHERE UPPER(item_group) LIKE :grp
-        GROUP BY item_code, item_description, item_group
-        HAVING SUM(CASE WHEN row_type = 'item' THEN closing ELSE 0 END) > 0
-        ORDER BY total_closing_kg DESC
-        LIMIT 8
-    """)
-    with engine.connect() as conn:
-        rows = conn.execute(sql_sub, {"grp": f"%{item_group_filter}%"}).fetchall()
-
-    return material_name, [dict(r._mapping) for r in rows]
+    return material_name, rows
