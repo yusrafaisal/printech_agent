@@ -1319,7 +1319,6 @@ def find_substitute_materials(engine, material_name: str, mat_code: str):
         }).fetchall()
 
     return orig, [dict(r._mapping) for r in rows]
-
 # ─────────────────────────────────────────────────────────────────────────────
 # ── Material Availability PT-3 ────────────────────────────────────────────────
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1350,8 +1349,9 @@ stock_p3 — current Item Trial Balance for Plant 3
 KEY DIFFERENCE FROM PT-1:
   No mat_code join — product_bom_pt3 has no material code.
   Matching is tiered:
-    Tier 1: pg_trgm name similarity OR keyword ILIKE candidates,
-            re-ranked by dimension proximity (WxH-GSM parsed from item_description)
+    Tier 1: pg_trgm name similarity OR keyword ILIKE candidates, constrained to the
+            matching sub_category (when known), re-ranked by dimension proximity
+            (WxH-GSM parsed from item_description)
     Tier 2: Pure dimension match across sub_category stocks
     Tier 3: sub_category fallback sorted by dimension distance
 
@@ -1502,18 +1502,24 @@ def _match_stock_p3_for_material(engine, material_name: str,
     has_dims = any(x and x > 0 for x in [bom_width, bom_height, bom_gsm])
     sub_cat  = _sub_category_for(material_name)
 
-    # ── Tier 1a: pg_trgm fuzzy name ───────────────────────────────────────
+    # ── Tier 1a: pg_trgm fuzzy name, constrained to sub_category when known ─
+    cat_filter = "AND sub_category ILIKE :cat" if sub_cat else ""
+    t1_params  = {"mat": material_name}
+    if sub_cat:
+        t1_params["cat"] = f"%{sub_cat}%"
+
     candidates = _fetch_stock_rows(engine, f"""
         SELECT item_code, item_description AS item_name,
                {_STOCK_SUM} AS total_closing_kg,
                similarity(LOWER(item_description), LOWER(:mat)) AS sim
         FROM stock_p3
         WHERE similarity(LOWER(item_description), LOWER(:mat)) > 0.10
+        {cat_filter}
         GROUP BY item_code, item_description
         ORDER BY sim DESC LIMIT 20
-    """, {"mat": material_name})
+    """, t1_params)
 
-    # ── Tier 1b: keyword ILIKE if fuzzy found nothing ─────────────────────
+    # ── Tier 1b: keyword ILIKE if fuzzy found nothing (same category constraint) ─
     if not candidates:
         keywords = sorted([w for w in material_name.upper().split() if len(w) > 3],
                           key=len, reverse=True)
@@ -1523,9 +1529,10 @@ def _match_stock_p3_for_material(engine, material_name: str,
                        {_STOCK_SUM} AS total_closing_kg, 0.0 AS sim
                 FROM stock_p3
                 WHERE UPPER(item_description) LIKE :kw
+                {cat_filter}
                 GROUP BY item_code, item_description
                 ORDER BY total_closing_kg DESC LIMIT 20
-            """, {"kw": f"%{kw}%"})
+            """, {**t1_params, "kw": f"%{kw}%"})
             if candidates:
                 break
 
