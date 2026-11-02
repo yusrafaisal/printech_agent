@@ -1333,8 +1333,8 @@ product_bom_pt3 — maps each PT-3 finished product to its raw material with dim
   material_name  TEXT     — raw material category label     e.g. "Bleach BOARD", "Duplex POLO", "Kraft"
   ups            FLOAT    — number of ups
   file_no        TEXT     — file number
-  width          FLOAT    — material width in mm  (NULL if not specified)
-  height         FLOAT    — material height in mm (NULL if not specified)
+  width          FLOAT    — material width in inches  (NULL if not specified)
+  height         FLOAT    — material height in inches (NULL if not specified)
   gsm            FLOAT    — grams per square meter (stored directly — no micron×density formula)
   weight         FLOAT    — weight
   is_active      BOOLEAN  — True = active product
@@ -1369,7 +1369,8 @@ from sqlalchemy import text
 
 # ── Constants ─────────────────────────────────────────────────────────────────
 _DIM_TOLERANCE = 0.20   # ±20% for dimension score
-_MM_TO_INCH    = 1 / 25.4  # BOM dims in mm, stock descriptions in inches
+# product_bom_pt3.width/height are already in inches, same unit as the dims
+# parsed out of stock_p3.item_description — no unit conversion needed.
 
 # BOM material_name keyword → stock_p3.sub_category
 _PT3_MATERIAL_CATEGORY_MAP = {
@@ -1422,40 +1423,38 @@ def _parse_dims(desc: str):
     return None, None, None
 
 
-def _dim_score(bom_w_mm, bom_h_mm, bom_gsm, sw, sh, sg):
+def _dim_score(bom_w, bom_h, bom_gsm, sw, sh, sg):
     """
     Score 0–1 for how close stock dims are to BOM dims.
-    BOM dims in mm, stock dims in inches (or None for reels with no height).
+    BOM dims and stock dims are both in inches (or None for reels with no height) —
+    no unit conversion needed; product_bom_pt3.width/height are already inches.
     Higher = better. 0 = outside tolerance or no comparable dims.
     For reels (sh=None): scores on width + gsm only.
     """
     scores = []
     # Width — always try to compare
-    if bom_w_mm and sw:
-        bom_in = bom_w_mm * _MM_TO_INCH
-        scores.append(max(0.0, 1.0 - abs(bom_in - sw) / max(bom_in, 0.001) / _DIM_TOLERANCE))
+    if bom_w and sw:
+        scores.append(max(0.0, 1.0 - abs(bom_w - sw) / max(bom_w, 0.001) / _DIM_TOLERANCE))
     # Height — skip if stock has no height (reel format)
-    if bom_h_mm and sh:
-        bom_in = bom_h_mm * _MM_TO_INCH
-        scores.append(max(0.0, 1.0 - abs(bom_in - sh) / max(bom_in, 0.001) / _DIM_TOLERANCE))
+    if bom_h and sh:
+        scores.append(max(0.0, 1.0 - abs(bom_h - sh) / max(bom_h, 0.001) / _DIM_TOLERANCE))
     # GSM
     if bom_gsm and sg:
         scores.append(max(0.0, 1.0 - abs(bom_gsm - sg) / max(bom_gsm, 0.001) / _DIM_TOLERANCE))
     return sum(scores) / len(scores) if scores else 0.0
 
 
-def _dim_dist(bom_w_mm, bom_h_mm, bom_gsm, sw, sh, sg):
+def _dim_dist(bom_w, bom_h, bom_gsm, sw, sh, sg):
     """
     Raw dimension distance (lower = closer). Used for last-resort nearest sort.
+    BOM and stock dims are both in inches — no unit conversion needed.
     Skips height if stock has no height (reel). Returns inf if nothing to compare.
     """
     dists = []
-    if bom_w_mm and sw:
-        bom_in = bom_w_mm * _MM_TO_INCH
-        dists.append(abs(bom_in - sw) / max(bom_in, 0.001))
-    if bom_h_mm and sh:
-        bom_in = bom_h_mm * _MM_TO_INCH
-        dists.append(abs(bom_in - sh) / max(bom_in, 0.001))
+    if bom_w and sw:
+        dists.append(abs(bom_w - sw) / max(bom_w, 0.001))
+    if bom_h and sh:
+        dists.append(abs(bom_h - sh) / max(bom_h, 0.001))
     if bom_gsm and sg:
         dists.append(abs(bom_gsm - sg) / max(bom_gsm, 0.001))
     return sum(dists) / len(dists) if dists else float("inf")
