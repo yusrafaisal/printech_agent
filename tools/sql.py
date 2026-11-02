@@ -1755,6 +1755,87 @@ def search_stock_p3_direct(engine, query: str, limit: int = 8):
     """, {"q": query, "like": f"%{query}%", "lim": limit})
 
 
+def get_item_groups_for_material_pt3(engine, material_name: str):
+    """
+    Resolve a BOM material_name to its stock_p3 sub_category, then return the
+    distinct item_group brands stocked in that category — each with item
+    count and total closing stock, best-stocked first.
+
+    Used as step 1 of the group-first matching flow: when a direct name+dim
+    match isn't confident, show the user which brands exist in the category
+    (e.g. BOHI, BULLEHSHAH, POLO for "Board") so they can pick one, instead of
+    dumping every item across every brand at once.
+
+    Returns (sub_cat, rows) — sub_cat is None if material_name doesn't map to
+    a known category; rows is empty if nothing in that category has stock.
+    """
+    sub_cat = _sub_category_for(material_name)
+    if not sub_cat:
+        return None, []
+
+    rows = _fetch_stock_rows(engine, f"""
+        SELECT item_group,
+               COUNT(*) AS n_items,
+               {_STOCK_SUM} AS total_closing_kg
+        FROM stock_p3
+        WHERE row_type = 'item' AND sub_category ILIKE :cat
+        GROUP BY item_group
+        HAVING {_STOCK_SUM} > 0
+        ORDER BY total_closing_kg DESC
+    """, {"cat": f"%{sub_cat}%"})
+    return sub_cat, rows
+
+
+def match_stock_p3_by_group_dimension(engine, item_group: str,
+                                       bom_width=None, bom_height=None, bom_gsm=None,
+                                       limit: int = 8):
+    """
+    Step 2 of the group-first matching flow: within ONE chosen item_group
+    (brand the user picked, e.g. "BOHI"), rank stock_p3 items by closeness to
+    the BOM material's width/height/gsm (all inches — same unit as
+    product_bom_pt3 and as parsed stock dims; no conversion needed).
+
+    Returns best-first: items scoring >=0.7 (near-exact dimension match) if
+    any exist, else items scoring >=0.1 (same tolerance as the tiered
+    matcher), else the nearest items by raw dimension distance as a last
+    resort (so the user always gets ranked options within the group they
+    picked, never an empty result just because nothing hit tolerance).
+    If no dims are given, falls back to sorting by stock quantity.
+    """
+    rows = _fetch_stock_rows(engine, f"""
+        SELECT item_code, item_description AS item_name,
+               {_STOCK_SUM} AS total_closing_kg, item_group, sub_category, 0.0 AS sim
+        FROM stock_p3
+        WHERE row_type = 'item' AND item_group ILIKE :grp
+        GROUP BY item_code, item_description, item_group, sub_category
+    """, {"grp": f"%{item_group}%"})
+
+    if not rows:
+        return []
+
+    has_dims = any(x and x > 0 for x in [bom_width, bom_height, bom_gsm])
+    if not has_dims:
+        rows.sort(key=lambda r: float(r["total_closing_kg"] or 0), reverse=True)
+        return rows[:limit]
+
+    _score_and_sort(rows, bom_width, bom_height, bom_gsm)
+
+    near_exact = [r for r in rows if r["dim_score"] >= 0.7]
+    if near_exact:
+        return near_exact[:limit]
+
+    good = [r for r in rows if r["dim_score"] >= 0.1]
+    if good:
+        return good[:limit]
+
+    # Nothing within tolerance — nearest by raw distance, no threshold.
+    rows.sort(key=lambda r: _dim_dist(
+        bom_width, bom_height, bom_gsm,
+        r["parsed_width"], r["parsed_height"], r["parsed_gsm"]
+    ))
+    return rows[:limit]
+
+
 def find_substitute_materials_pt3(engine, material_name: str):
     """
     Find substitutes for an out-of-stock PT-3 material.

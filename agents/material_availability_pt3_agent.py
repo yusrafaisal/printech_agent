@@ -22,6 +22,8 @@ from tools.sql import (
     check_material_availability_pt3,
     search_stock_p3_direct,
     find_substitute_materials_pt3,
+    get_item_groups_for_material_pt3,
+    match_stock_p3_by_group_dimension,
     MATERIAL_AVAILABILITY_PT3_SCHEMA,
 )
 from tools.email import save_draft, format_draft_display
@@ -46,9 +48,11 @@ TOOLS AVAILABLE:
 1. search_product_pt3     — fuzzy search a finished product by name in product_bom_pt3
 2. get_product_bom_pt3    — get raw material specs for a product (material, width, height, gsm)
 3. check_availability_pt3 — main check: matches stock_p3 material, calculates required kg, reports status
-4. find_stock_material    — directly search stock_p3 by material name
-5. find_substitutes_pt3   — find alternative materials in stock_p3 when something is unavailable
-6. draft_email            — draft an email with results (never sends automatically)
+4. find_stock_material     — directly search stock_p3 by a specific name/keyword the user typed
+5. find_stock_groups_pt3   — list item_group brands stocked in a material's category (step 1 of group-first matching)
+6. match_material_in_group — rank stock items within ONE chosen brand by dimension closeness (step 2)
+7. find_substitutes_pt3   — find alternative materials in stock_p3 when something is unavailable
+8. draft_email            — draft an email with results (never sends automatically)
 
 HOW TO HANDLE REQUESTS:
 
@@ -61,27 +65,47 @@ A) User gives a product name (+ optional order qty):
 B) User wants to know what material a product uses:
    → search_product_pt3, confirm if multiple, then get_product_bom_pt3
 
-C) User asks about a specific raw material in stock:
-   → Call find_stock_material
+C) User asks "show stock" / wants to check stock for a BOM material you already
+   identified (from get_product_bom_pt3 or check_availability_pt3) — this is
+   the GROUP-FIRST FLOW, not a direct keyword search:
+   → Call find_stock_groups_pt3(material_name) to list the brands/groups
+     stocked in that material's category, with total stock per brand
+   → Ask the user which group/brand they want to match against
+   → Once the user picks a group: call match_material_in_group(item_group,
+     width, height, gsm) using the width/height/gsm you already have from
+     get_product_bom_pt3 for that material — do NOT ask the user for these,
+     you already retrieved them
+   → Present the ranked results (nearest/exact dimension match first within
+     that brand)
 
-D) A material is out of stock / insufficient:
+D) User asks about a specific raw material/brand directly by name, NOT tied to
+   a BOM lookup (e.g. "show polo stock", "search for X in stock"):
+   → Call find_stock_material directly — this is a plain keyword search, no
+     group selection needed
+
+E) A material is out of stock / insufficient:
    → Call find_substitutes_pt3 for that material
    → Proactively suggest this after any check_availability_pt3 that shows ❌:
      "Would you like me to find substitute materials for [material]?"
 
-E) User wants to email results:
+F) User wants to email results:
    → Call draft_email — NEVER send automatically
 
-F) User confirms a product from a list you showed:
+G) User confirms a product from a list you showed:
    → Proceed directly to check_availability_pt3 — do NOT search again
 
 STOCK MATCHING NOTES:
 - material_name in product_bom_pt3 is a category label (e.g. "Bleach BOARD"), not an exact stock name
+- width/height in product_bom_pt3 are in INCHES — same unit as stock_p3 dimensions, no conversion needed
 - stock_p3 item names look like "Board One 14.75x27.25 - 300" — dimensions encoded in name
 - check_availability_pt3 handles tiered matching automatically and reports which tier was used
 - Tier 1 (T1) = reliable fuzzy name match
 - Tier 2 (T2⚠) = keyword match — verify with store
 - Tier 3 (T3⚠) = category fallback — must verify with store
+- When the user wants to browse stock for a material (not run a full
+  availability check), prefer the group-first flow (C) over find_stock_material
+  so they narrow by brand before seeing dimension-ranked options, rather than
+  one long flat list across every brand in the category
 - Always show matched stock item name so user can confirm it's correct
 
 RULES:
@@ -296,6 +320,84 @@ def build_tools(session_key: str):
         return "\n".join(lines)
 
     @tool
+    def find_stock_groups_pt3(material_name: str) -> str:
+        """
+        Step 1 of the group-first stock lookup. Resolves a BOM material's
+        category and lists the distinct brands/item_groups stocked in that
+        category (e.g. BOHI, BULLEHSHAH, POLO for "Board"), each with total
+        stock. Use this — not find_stock_material — when checking stock for a
+        material already identified via get_product_bom_pt3 or
+        check_availability_pt3, so the user can pick a brand before seeing
+        dimension-matched options.
+
+        Args:
+            material_name: the BOM material label e.g. "DUPLEX BOARD IMPORTED"
+        """
+        from database import get_engine
+        sub_cat, rows = get_item_groups_for_material_pt3(get_engine(), material_name)
+
+        if not sub_cat:
+            return (
+                f"Could not resolve a stock category for '{material_name}'. "
+                f"Try find_stock_material for a direct keyword search instead."
+            )
+        if not rows:
+            return f"No PT-3 stock found in the '{sub_cat}' category for '{material_name}'."
+
+        lines = [f"'{material_name}' → PT-3 category '{sub_cat}'. Brands in stock:\n"]
+        lines.append(f"{'Group':<26} {'Items':>6} {'Stock kg':>12}")
+        lines.append("-" * 46)
+        for r in rows:
+            lines.append(
+                f"{(r['item_group'] or '(none)'):<26} "
+                f"{r['n_items']:>6} "
+                f"{float(r['total_closing_kg'] or 0):>12,.2f}"
+            )
+        lines.append("\nAsk the user which brand/group to match against, then call match_material_in_group.")
+        return "\n".join(lines)
+
+    @tool
+    def match_material_in_group(
+        item_group: str,
+        width: float = None,
+        height: float = None,
+        gsm: float = None,
+    ) -> str:
+        """
+        Step 2 of the group-first stock lookup. Within ONE chosen item_group
+        (brand) the user picked from find_stock_groups_pt3, ranks stock_p3
+        items by closeness to the BOM material's dimensions. Returns
+        near-exact matches first if any exist, otherwise the nearest
+        available items in that brand — never empty just because nothing hit
+        tolerance.
+
+        Args:
+            item_group: the brand the user selected, e.g. "BOHI"
+            width: BOM material width in inches (from get_product_bom_pt3), if known
+            height: BOM material height in inches (from get_product_bom_pt3), if known
+            gsm: BOM material GSM (from get_product_bom_pt3), if known
+        """
+        from database import get_engine
+        results = match_stock_p3_by_group_dimension(get_engine(), item_group, width, height, gsm)
+
+        if not results:
+            return f"No PT-3 stock items found for group '{item_group}'."
+
+        lines = [f"PT-3 stock in '{item_group}', ranked by dimension match:\n"]
+        lines.append(f"{'Item Name':<34} {'Code':<12} {'Dim%':>6} {'Stock kg':>12}")
+        lines.append("-" * 70)
+        for r in results:
+            dim_str = f"{r['dim_score']:.0%}" if r.get("dim_score") else "—"
+            lines.append(
+                f"{(r['item_name'] or ''):<34} "
+                f"{r['item_code']:<12} "
+                f"{dim_str:>6} "
+                f"{float(r['total_closing_kg'] or 0):>12,.2f}"
+            )
+        lines.append("\nSource: stock_p3 (PT-3 Item Trial Balance)")
+        return "\n".join(lines)
+
+    @tool
     def find_substitutes_pt3(material_name: str) -> str:
         """
         Find substitute raw materials in stock_p3 for an out-of-stock or
@@ -369,6 +471,8 @@ def build_tools(session_key: str):
         get_product_bom_pt3,
         check_availability_pt3,
         find_stock_material,
+        find_stock_groups_pt3,
+        match_material_in_group,
         find_substitutes_pt3,
         draft_email,
     ]
