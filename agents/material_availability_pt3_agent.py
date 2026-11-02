@@ -250,8 +250,8 @@ def build_tools(session_key: str):
                         f"short by {m['shortfall']:,.2f} kg"
                     )
 
-        uncertain = [m for m in result["materials"] if m["match_tier"] > 1 and m["matched_item_name"]]
-        nearest_only = [m for m in result["materials"] if m["match_tier"] == 2 and m.get("dim_score", 0) == 0.0 and m["matched_item_name"]]
+        uncertain    = [mat for mat in result["materials"] if mat["match_tier"] > 1 and mat["matched_item_name"]]
+        nearest_only = [mat for mat in result["materials"] if mat["match_tier"] == 2 and mat.get("dim_score", 0) == 0.0 and mat["matched_item_name"]]
         if nearest_only:
             lines.append("")
             lines.append(
@@ -299,7 +299,7 @@ def build_tools(session_key: str):
     def find_substitutes_pt3(material_name: str) -> str:
         """
         Find substitute raw materials in stock_p3 for an out-of-stock or
-        insufficient PT-3 material. Searches by material category (item_group).
+        insufficient PT-3 material. Searches by sub_category (material type e.g. Board, Paper).
         Use when a material is unavailable and user wants alternatives.
 
         Args:
@@ -315,14 +315,14 @@ def build_tools(session_key: str):
             )
 
         lines = [f"PT-3 substitutes for '{material_name}' — items with stock in same category:\n"]
-        lines.append(f"{'Item Name':<40} {'Code':<12} {'Stock kg':>12} {'Group':<20}")
+        lines.append(f"{'Item Name':<40} {'Code':<12} {'Stock kg':>12} {'Category':<20}")
         lines.append("-" * 88)
         for s in subs:
             lines.append(
                 f"{(s['item_name'] or ''):<40} "
                 f"{s['item_code']:<12} "
                 f"{float(s['total_closing_kg'] or 0):>12,.2f} "
-                f"{(s['item_group'] or ''):<20}"
+                f"{(s.get('sub_category') or s.get('item_group') or ''):<20}"
             )
         lines.append("\n⚠️  Category matches only — confirm suitability with store before substituting.")
         return "\n".join(lines)
