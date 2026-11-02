@@ -1319,6 +1319,7 @@ def find_substitute_materials(engine, material_name: str, mat_code: str):
         }).fetchall()
 
     return orig, [dict(r._mapping) for r in rows]
+
 # ─────────────────────────────────────────────────────────────────────────────
 # ── Material Availability PT-3 ────────────────────────────────────────────────
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1711,7 +1712,37 @@ def check_material_availability_pt3(engine, product_name_or_code: str, order_qty
 
 
 def search_stock_p3_direct(engine, query: str, limit: int = 8):
-    """Direct fuzzy search of stock_p3 by item_description."""
+    """
+    Direct fuzzy search of stock_p3 by item_description.
+    Constrained to the matching sub_category when the query resolves to one
+    (same mapping used by the tiered BOM matcher), so a brand/group name that
+    happens to share a word with the query (e.g. "Board One") doesn't leak in
+    for an unrelated category.
+    """
+    sub_cat = _sub_category_for(query)
+
+    if sub_cat:
+        # The query is a BOM category label (e.g. "DUPLEX BOARD IMPORTED"), not a
+        # real stock item name — it won't share text with most brands in that
+        # category (ECONO REELS, BULLEHSHAH, etc). Once we know the category,
+        # that IS the relevance signal: pull every item in it, no text-similarity
+        # gate on top. sim is still computed so same-text matches (e.g. "Board
+        # One") sort first, but it's not used to filter anything out.
+        rows = _fetch_stock_rows(engine, f"""
+            SELECT item_code, item_description AS item_name,
+                   {_STOCK_SUM} AS total_closing_kg,
+                   item_group, sub_category,
+                   similarity(LOWER(item_description), LOWER(:q)) AS sim
+            FROM stock_p3
+            WHERE sub_category ILIKE :cat
+            GROUP BY item_code, item_description, sub_category, item_group
+            ORDER BY sim DESC, total_closing_kg DESC LIMIT :lim
+        """, {"q": query, "cat": f"%{sub_cat}%", "lim": limit})
+        if rows:
+            return rows
+        # Category resolved but nothing in stock for it — fall through to the
+        # unconstrained text search below rather than returning nothing.
+
     return _fetch_stock_rows(engine, f"""
         SELECT item_code, item_description AS item_name,
                {_STOCK_SUM} AS total_closing_kg,
