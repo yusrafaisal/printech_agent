@@ -1391,26 +1391,53 @@ _STOCK_SUM = "COALESCE(SUM(CASE WHEN row_type = 'item' THEN closing ELSE 0 END),
 # ── Dimension helpers ─────────────────────────────────────────────────────────
 
 def _parse_dims(desc: str):
-    """Parse (width_inch, height_inch, gsm) from 'Name WxH - GSM' descriptions."""
+    """
+    Parse (width_inch, height_inch, gsm) from stock item_description strings.
+    Handles two formats:
+      WxH format : "Board One 14.75x27.25 - 300"  → (14.75, 27.25, 300)
+      Reel format : "Econo Reel 40\" - 280"         → (40.0, None, 280)
+                    "Bulleshah Reel 40\" - 300"      → (40.0, None, 300)
+    Returns (width_inch, height_inch, gsm) — height is None for reels.
+    """
+    desc = desc or ""
+
+    # WxH format: two numbers separated by x/X/×
     m = re.search(
         r'(\d+(?:\.\d+)?)\s*[xX×]\s*(\d+(?:\.\d+)?)(?:\s*[-–]\s*(\d+(?:\.\d+)?))?',
-        desc or ""
+        desc
     )
-    if not m:
-        return None, None, None
-    return float(m.group(1)), float(m.group(2)), (float(m.group(3)) if m.group(3) else None)
+    if m:
+        return float(m.group(1)), float(m.group(2)), (float(m.group(3)) if m.group(3) else None)
+
+    # Reel format: single number followed by " (inch mark) and optional - GSM
+    m = re.search(
+        r'(\d+(?:\.\d+)?)\s*[""\']\s*[-–]?\s*(\d+(?:\.\d+)?)?',
+        desc
+    )
+    if m and m.group(1):
+        gsm = float(m.group(2)) if m.group(2) else None
+        return float(m.group(1)), None, gsm
+
+    return None, None, None
 
 
 def _dim_score(bom_w_mm, bom_h_mm, bom_gsm, sw, sh, sg):
     """
-    Score 0–1 for how close stock dims (inches) are to BOM dims (mm).
-    Higher = better. 0 = outside tolerance or no dims to compare.
+    Score 0–1 for how close stock dims are to BOM dims.
+    BOM dims in mm, stock dims in inches (or None for reels with no height).
+    Higher = better. 0 = outside tolerance or no comparable dims.
+    For reels (sh=None): scores on width + gsm only.
     """
     scores = []
-    for bom_mm, stock_in in [(bom_w_mm, sw), (bom_h_mm, sh)]:
-        if bom_mm and stock_in:
-            bom_in = bom_mm * _MM_TO_INCH
-            scores.append(max(0.0, 1.0 - abs(bom_in - stock_in) / max(bom_in, 0.001) / _DIM_TOLERANCE))
+    # Width — always try to compare
+    if bom_w_mm and sw:
+        bom_in = bom_w_mm * _MM_TO_INCH
+        scores.append(max(0.0, 1.0 - abs(bom_in - sw) / max(bom_in, 0.001) / _DIM_TOLERANCE))
+    # Height — skip if stock has no height (reel format)
+    if bom_h_mm and sh:
+        bom_in = bom_h_mm * _MM_TO_INCH
+        scores.append(max(0.0, 1.0 - abs(bom_in - sh) / max(bom_in, 0.001) / _DIM_TOLERANCE))
+    # GSM
     if bom_gsm and sg:
         scores.append(max(0.0, 1.0 - abs(bom_gsm - sg) / max(bom_gsm, 0.001) / _DIM_TOLERANCE))
     return sum(scores) / len(scores) if scores else 0.0
@@ -1419,13 +1446,15 @@ def _dim_score(bom_w_mm, bom_h_mm, bom_gsm, sw, sh, sg):
 def _dim_dist(bom_w_mm, bom_h_mm, bom_gsm, sw, sh, sg):
     """
     Raw dimension distance (lower = closer). Used for last-resort nearest sort.
-    Returns inf if no dims available to compare.
+    Skips height if stock has no height (reel). Returns inf if nothing to compare.
     """
     dists = []
-    for bom_mm, stock_in in [(bom_w_mm, sw), (bom_h_mm, sh)]:
-        if bom_mm and stock_in:
-            bom_in = bom_mm * _MM_TO_INCH
-            dists.append(abs(bom_in - stock_in) / max(bom_in, 0.001))
+    if bom_w_mm and sw:
+        bom_in = bom_w_mm * _MM_TO_INCH
+        dists.append(abs(bom_in - sw) / max(bom_in, 0.001))
+    if bom_h_mm and sh:
+        bom_in = bom_h_mm * _MM_TO_INCH
+        dists.append(abs(bom_in - sh) / max(bom_in, 0.001))
     if bom_gsm and sg:
         dists.append(abs(bom_gsm - sg) / max(bom_gsm, 0.001))
     return sum(dists) / len(dists) if dists else float("inf")
@@ -1519,7 +1548,7 @@ def _match_stock_p3_for_material(engine, material_name: str,
             SELECT item_code, item_description AS item_name,
                    {_STOCK_SUM} AS total_closing_kg, 0.0 AS sim
             FROM stock_p3
-            WHERE item_description ~ '[0-9]+\\.?[0-9]*[xX][0-9]+\\.?[0-9]*'
+            WHERE item_description ~ '[0-9]+(\.[0-9]+)?([xX][0-9]|["\'"])'
             {cat_filter}
             GROUP BY item_code, item_description LIMIT 200
         """, params)
