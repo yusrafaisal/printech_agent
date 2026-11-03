@@ -68,8 +68,10 @@ B) User wants to know what material a product uses:
 C) User asks "show stock" / wants to check stock for a BOM material you already
    identified (from get_product_bom_pt3 or check_availability_pt3) — this is
    the GROUP-FIRST FLOW, not a direct keyword search:
-   → Call find_stock_groups_pt3(material_name) to list the brands/groups
-     stocked in that material's category, with total stock per brand
+   → Call find_stock_groups_pt3(material_name, width, height, gsm) — ALWAYS
+     pass the width/height/gsm you already retrieved from get_product_bom_pt3,
+     so stock totals shown per brand reflect only that brand's near-size
+     items, not its entire inventory
    → Ask the user which group/brand they want to match against
    → Once the user picks a group: call match_material_in_group(item_group,
      width, height, gsm) using the width/height/gsm you already have from
@@ -320,21 +322,33 @@ def build_tools(session_key: str):
         return "\n".join(lines)
 
     @tool
-    def find_stock_groups_pt3(material_name: str) -> str:
+    def find_stock_groups_pt3(
+        material_name: str,
+        width: float = None,
+        height: float = None,
+        gsm: float = None,
+    ) -> str:
         """
         Step 1 of the group-first stock lookup. Resolves a BOM material's
         category and lists the distinct brands/item_groups stocked in that
-        category (e.g. BOHI, BULLEHSHAH, POLO for "Board"), each with total
-        stock. Use this — not find_stock_material — when checking stock for a
-        material already identified via get_product_bom_pt3 or
-        check_availability_pt3, so the user can pick a brand before seeing
-        dimension-matched options.
+        category (e.g. BOHI, BULLEHSHAH, POLO for "Board"). ALWAYS pass the
+        width/height/gsm you already have from get_product_bom_pt3 for this
+        material — the stock total shown per brand then reflects ONLY that
+        brand's items near this size, not the brand's entire inventory
+        (a brand with huge stock in an unrelated size should not look like
+        the best option). If dims are omitted, totals fall back to every item
+        in the brand regardless of size.
 
         Args:
             material_name: the BOM material label e.g. "DUPLEX BOARD IMPORTED"
+            width: BOM material width in inches (from get_product_bom_pt3), if known
+            height: BOM material height in inches (from get_product_bom_pt3), if known
+            gsm: BOM material GSM (from get_product_bom_pt3), if known
         """
         from database import get_engine
-        sub_cat, rows = get_item_groups_for_material_pt3(get_engine(), material_name)
+        sub_cat, rows = get_item_groups_for_material_pt3(
+            get_engine(), material_name, width, height, gsm
+        )
 
         if not sub_cat:
             return (
@@ -342,9 +356,11 @@ def build_tools(session_key: str):
                 f"Try find_stock_material for a direct keyword search instead."
             )
         if not rows:
-            return f"No PT-3 stock found in the '{sub_cat}' category for '{material_name}'."
+            dim_note = f" near {width}x{height} in, GSM {gsm}" if any([width, height, gsm]) else ""
+            return f"No PT-3 stock found in the '{sub_cat}' category for '{material_name}'{dim_note}."
 
-        lines = [f"'{material_name}' → PT-3 category '{sub_cat}'. Brands in stock:\n"]
+        dim_note = f" (showing stock near {width}x{height} inches, GSM {gsm} only)" if any([width, height, gsm]) else ""
+        lines = [f"'{material_name}' → PT-3 category '{sub_cat}'{dim_note}. Brands with matching-size stock:\n"]
         lines.append(f"{'Group':<26} {'Items':>6} {'Stock kg':>12}")
         lines.append("-" * 46)
         for r in rows:
@@ -353,7 +369,8 @@ def build_tools(session_key: str):
                 f"{r['n_items']:>6} "
                 f"{float(r['total_closing_kg'] or 0):>12,.2f}"
             )
-        lines.append("\nAsk the user which brand/group to match against, then call match_material_in_group.")
+        lines.append("\nAsk the user which brand/group to match against, then call match_material_in_group "
+                      "with the SAME width/height/gsm.")
         return "\n".join(lines)
 
     @tool

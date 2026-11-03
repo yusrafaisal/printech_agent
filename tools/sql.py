@@ -1755,34 +1755,59 @@ def search_stock_p3_direct(engine, query: str, limit: int = 8):
     """, {"q": query, "like": f"%{query}%", "lim": limit})
 
 
-def get_item_groups_for_material_pt3(engine, material_name: str):
+def get_item_groups_for_material_pt3(engine, material_name: str,
+                                      bom_width=None, bom_height=None, bom_gsm=None):
     """
     Resolve a BOM material_name to its stock_p3 sub_category, then return the
     distinct item_group brands stocked in that category — each with item
     count and total closing stock, best-stocked first.
 
+    When bom_width/height/gsm are given, counts/sums ONLY the items in each
+    group whose parsed dimensions fall within tolerance (dim_score >= 0.1,
+    same ±20% tolerance used elsewhere) — NOT every item the brand carries.
+    A brand with huge stock in an unrelated size should not outrank a brand
+    that actually stocks something close to the needed dimension. Without
+    dims, falls back to totalling every item in the group (nothing to filter
+    by).
+
     Used as step 1 of the group-first matching flow: when a direct name+dim
-    match isn't confident, show the user which brands exist in the category
-    (e.g. BOHI, BULLEHSHAH, POLO for "Board") so they can pick one, instead of
-    dumping every item across every brand at once.
+    match isn't confident, show the user which brands have stock NEAR this
+    size (e.g. BOHI, BULLEHSHAH, POLO for "Board") so they can pick one,
+    instead of dumping every item across every brand regardless of size.
 
     Returns (sub_cat, rows) — sub_cat is None if material_name doesn't map to
-    a known category; rows is empty if nothing in that category has stock.
+    a known category; rows is empty if nothing near that size is in stock.
     """
     sub_cat = _sub_category_for(material_name)
     if not sub_cat:
         return None, []
 
-    rows = _fetch_stock_rows(engine, f"""
-        SELECT item_group,
-               COUNT(*) AS n_items,
+    raw_rows = _fetch_stock_rows(engine, f"""
+        SELECT item_code, item_description AS item_name, item_group,
                {_STOCK_SUM} AS total_closing_kg
         FROM stock_p3
         WHERE row_type = 'item' AND sub_category ILIKE :cat
-        GROUP BY item_group
-        HAVING {_STOCK_SUM} > 0
-        ORDER BY total_closing_kg DESC
+        GROUP BY item_code, item_description, item_group
     """, {"cat": f"%{sub_cat}%"})
+
+    has_dims = any(x and x > 0 for x in [bom_width, bom_height, bom_gsm])
+    if has_dims:
+        near = []
+        for r in raw_rows:
+            sw, sh, sg = _parse_dims(r["item_name"])
+            if _dim_score(bom_width, bom_height, bom_gsm, sw, sh, sg) >= 0.1:
+                near.append(r)
+        raw_rows = near
+
+    groups = {}
+    for r in raw_rows:
+        g = r["item_group"] or "(none)"
+        entry = groups.setdefault(g, {"item_group": g, "n_items": 0, "total_closing_kg": 0.0})
+        entry["n_items"] += 1
+        entry["total_closing_kg"] += float(r["total_closing_kg"] or 0)
+
+    rows = [g for g in groups.values() if g["total_closing_kg"] > 0]
+    rows.sort(key=lambda x: x["total_closing_kg"], reverse=True)
     return sub_cat, rows
 
 
