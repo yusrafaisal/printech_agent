@@ -1639,11 +1639,11 @@ def _match_stock_p3_for_material(engine, material_name: str,
     if has_dims:
         cat_filter = "AND sub_category ILIKE :cat" if sub_cat else ""
         params = {"cat": f"%{sub_cat}%"} if sub_cat else {}
-        all_rows = _fetch_stock_rows(engine, f"""
+        all_rows = _fetch_stock_rows(engine, rf"""
             SELECT item_code, item_description AS item_name,
                    {_STOCK_SUM} AS total_closing_kg, 0.0 AS sim
             FROM stock_p3
-            WHERE item_description ~ '[0-9]+(\.[0-9]+)?([xX][0-9]|["\'"])'
+            WHERE item_description ~ '[0-9]+(\.[0-9]+)?([xX][0-9]|")'
             {cat_filter}
             GROUP BY item_code, item_description LIMIT 200
         """, params)
