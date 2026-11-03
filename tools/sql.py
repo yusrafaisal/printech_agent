@@ -1517,6 +1517,54 @@ def _sub_category_for(material_name: str):
     return next((v for k, v in _PT3_MATERIAL_CATEGORY_MAP.items() if k in lower), None)
 
 
+def _rank_rows_by_dimension(rows, bom_w, bom_h, bom_gsm, limit=8):
+    """
+    Rank stock rows (each needs 'item_name' for dim parsing and
+    'total_closing_kg') by closeness to bom_w/bom_h/bom_gsm (inches/gsm,
+    same units on both sides — no conversion).
+
+    Gating uses STRICT per-axis tolerance (_dim_matches_strict), never the
+    averaged dim_score — averaging lets one close axis (commonly GSM) offset
+    two badly-off ones (width/height), which produced a wrong "reliable"
+    match in testing (a 21.67x31" item returned for a 36x18.5" requirement,
+    purely because its GSM happened to be close). dim_score is still
+    computed and used only to ORDER results within a tier, never to decide
+    whether an item qualifies for one.
+
+    Returns best-first:
+      1) near-exact: every comparable axis within ±10%, if any exist
+      2) good: every comparable axis within ±20%, if any exist
+      3) nearest by raw distance, uncapped — last resort so the caller always
+         gets ranked options rather than an empty result
+    No BOM dims given → sorted by stock quantity only.
+    """
+    if not rows:
+        return []
+
+    has_dims = any(x and x > 0 for x in [bom_w, bom_h, bom_gsm])
+    if not has_dims:
+        return sorted(rows, key=lambda r: float(r.get("total_closing_kg") or 0), reverse=True)[:limit]
+
+    _score_and_sort(rows, bom_w, bom_h, bom_gsm)  # populates parsed_width/height/gsm + dim_score; sorts by combined_score
+
+    near_exact = [r for r in rows if _dim_matches_strict(
+        bom_w, bom_h, bom_gsm, r["parsed_width"], r["parsed_height"], r["parsed_gsm"], tolerance=0.10
+    )]
+    if near_exact:
+        return near_exact[:limit]
+
+    good = [r for r in rows if _dim_matches_strict(
+        bom_w, bom_h, bom_gsm, r["parsed_width"], r["parsed_height"], r["parsed_gsm"]
+    )]
+    if good:
+        return good[:limit]
+
+    rows_sorted = sorted(rows, key=lambda r: _dim_dist(
+        bom_w, bom_h, bom_gsm, r["parsed_width"], r["parsed_height"], r["parsed_gsm"]
+    ))
+    return rows_sorted[:limit]
+
+
 def _fetch_stock_rows(engine, sql_str, params):
     """Run a query and return list of dicts."""
     with engine.connect() as conn:
@@ -1568,11 +1616,19 @@ def _match_stock_p3_for_material(engine, material_name: str,
             if candidates:
                 break
 
-    # Score + filter by dim_score if we have BOM dims
+    # Score + filter if we have BOM dims. Gate on STRICT per-axis tolerance,
+    # not averaged dim_score — a candidate whose GSM happens to be close but
+    # whose width/height are badly off must NOT pass as a "reliable" Tier 1
+    # match (confirmed bug: this previously let e.g. a 21.67x31" item through
+    # for a 36x18.5" requirement on GSM-closeness alone). dim_score is still
+    # used for ordering, just not for the pass/fail decision.
     if candidates:
         _score_and_sort(candidates, bom_width, bom_height, bom_gsm)
         if has_dims:
-            good = [c for c in candidates if c["dim_score"] >= 0.1]
+            good = [c for c in candidates if _dim_matches_strict(
+                bom_width, bom_height, bom_gsm,
+                c["parsed_width"], c["parsed_height"], c["parsed_gsm"]
+            )]
             if good:
                 return good[:5], 1
             # Name matched but dims all wrong — fall through to Tier 2
@@ -1593,7 +1649,12 @@ def _match_stock_p3_for_material(engine, material_name: str,
         """, params)
 
         _score_and_sort(all_rows, bom_width, bom_height, bom_gsm)
-        scored = [r for r in all_rows if r["dim_score"] > 0]
+        # Same strict gate as Tier 1 — `dim_score > 0` was too permissive
+        # (near-zero bar, same averaging flaw).
+        scored = [r for r in all_rows if _dim_matches_strict(
+            bom_width, bom_height, bom_gsm,
+            r["parsed_width"], r["parsed_height"], r["parsed_gsm"]
+        )]
         if scored:
             return scored[:5], 2
 
@@ -1853,12 +1914,12 @@ def match_stock_p3_by_group_dimension(engine, item_group: str,
     the BOM material's width/height/gsm (all inches — same unit as
     product_bom_pt3 and as parsed stock dims; no conversion needed).
 
-    Returns best-first: items scoring >=0.7 (near-exact dimension match) if
-    any exist, else items scoring >=0.1 (same tolerance as the tiered
-    matcher), else the nearest items by raw dimension distance as a last
-    resort (so the user always gets ranked options within the group they
-    picked, never an empty result just because nothing hit tolerance).
-    If no dims are given, falls back to sorting by stock quantity.
+    Delegates to _rank_rows_by_dimension: near-exact (all axes within ±10%)
+    first if any exist, else "good" (all axes within ±20%), else nearest by
+    raw distance as a last resort — strict per-axis gating, not an averaged
+    score, so the user always gets ranked options within the group they
+    picked and never a match that's only close on one axis. No dims given →
+    falls back to sorting by stock quantity.
     """
     rows = _fetch_stock_rows(engine, f"""
         SELECT item_code, item_description AS item_name,
@@ -1868,52 +1929,41 @@ def match_stock_p3_by_group_dimension(engine, item_group: str,
         GROUP BY item_code, item_description, item_group, sub_category
     """, {"grp": f"%{item_group}%"})
 
-    if not rows:
-        return []
-
-    has_dims = any(x and x > 0 for x in [bom_width, bom_height, bom_gsm])
-    if not has_dims:
-        rows.sort(key=lambda r: float(r["total_closing_kg"] or 0), reverse=True)
-        return rows[:limit]
-
-    _score_and_sort(rows, bom_width, bom_height, bom_gsm)
-
-    near_exact = [r for r in rows if r["dim_score"] >= 0.7]
-    if near_exact:
-        return near_exact[:limit]
-
-    good = [r for r in rows if r["dim_score"] >= 0.1]
-    if good:
-        return good[:limit]
-
-    # Nothing within tolerance — nearest by raw distance, no threshold.
-    rows.sort(key=lambda r: _dim_dist(
-        bom_width, bom_height, bom_gsm,
-        r["parsed_width"], r["parsed_height"], r["parsed_gsm"]
-    ))
-    return rows[:limit]
+    return _rank_rows_by_dimension(rows, bom_width, bom_height, bom_gsm, limit)
 
 
-def find_substitute_materials_pt3(engine, material_name: str):
+def find_substitute_materials_pt3(engine, material_name: str,
+                                   bom_width=None, bom_height=None, bom_gsm=None):
     """
-    Find substitutes for an out-of-stock PT-3 material.
-    Reuses _match_stock_p3_for_material with no BOM dims — returns sub_category
-    matches ordered by stock qty. Returns (material_name, rows).
+    Find substitutes for an out-of-stock PT-3 material, within the same
+    sub_category.
+
+    ALWAYS pass bom_width/height/gsm when the caller has them (from
+    get_product_bom_pt3 / check_availability_pt3) — without them this
+    previously sorted purely by stock quantity with zero size awareness,
+    which surfaced e.g. a 57"-wide reel as the top "substitute" for a
+    36"-wide requirement. With dims given, results are ranked by
+    _rank_rows_by_dimension (strict per-axis tolerance, nearest-distance
+    fallback) — the same standard used everywhere else in this module.
+
+    Returns (material_name, rows).
     """
     sub_cat = _sub_category_for(material_name)
 
     if sub_cat:
-        rows = _fetch_stock_rows(engine, f"""
+        raw_rows = _fetch_stock_rows(engine, f"""
             SELECT item_code, item_description AS item_name,
                    {_STOCK_SUM} AS total_closing_kg, sub_category
             FROM stock_p3
-            WHERE sub_category ILIKE :cat
+            WHERE row_type = 'item' AND sub_category ILIKE :cat
             GROUP BY item_code, item_description, sub_category
             HAVING {_STOCK_SUM} > 0
-            ORDER BY total_closing_kg DESC LIMIT 8
         """, {"cat": f"%{sub_cat}%"})
+        rows = _rank_rows_by_dimension(raw_rows, bom_width, bom_height, bom_gsm, limit=8)
     else:
-        # Keyword fallback
+        # Keyword fallback when the category can't be resolved at all.
+        # No sub_category to scope by, so dimension ranking isn't meaningful
+        # here either — keep this path as a plain stock-quantity sort.
         keywords = sorted([w for w in material_name.upper().split() if len(w) > 3],
                           key=len, reverse=True)
         rows = []
@@ -1922,7 +1972,7 @@ def find_substitute_materials_pt3(engine, material_name: str):
                 SELECT item_code, item_description AS item_name,
                        {_STOCK_SUM} AS total_closing_kg, sub_category
                 FROM stock_p3
-                WHERE UPPER(item_description) LIKE :kw
+                WHERE row_type = 'item' AND UPPER(item_description) LIKE :kw
                 GROUP BY item_code, item_description, sub_category
                 HAVING {_STOCK_SUM} > 0
                 ORDER BY total_closing_kg DESC LIMIT 8

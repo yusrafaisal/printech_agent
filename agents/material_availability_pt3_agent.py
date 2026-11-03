@@ -86,7 +86,10 @@ D) User asks about a specific raw material/brand directly by name, NOT tied to
      group selection needed
 
 E) A material is out of stock / insufficient:
-   → Call find_substitutes_pt3 for that material
+   → Call find_substitutes_pt3(material_name, width, height, gsm) — ALWAYS
+     pass the width/height/gsm you already have from get_product_bom_pt3 for
+     that material, so substitutes are ranked by actual size closeness, not
+     just raw stock quantity
    → Proactively suggest this after any check_availability_pt3 that shows ❌:
      "Would you like me to find substitute materials for [material]?"
 
@@ -415,31 +418,47 @@ def build_tools(session_key: str):
         return "\n".join(lines)
 
     @tool
-    def find_substitutes_pt3(material_name: str) -> str:
+    def find_substitutes_pt3(
+        material_name: str,
+        width: float = None,
+        height: float = None,
+        gsm: float = None,
+    ) -> str:
         """
         Find substitute raw materials in stock_p3 for an out-of-stock or
-        insufficient PT-3 material. Searches by sub_category (material type e.g. Board, Paper).
-        Use when a material is unavailable and user wants alternatives.
+        insufficient PT-3 material, within the same sub_category. ALWAYS pass
+        the width/height/gsm you already retrieved from get_product_bom_pt3
+        for this material — without dims, results fall back to a plain
+        stock-quantity sort with no size awareness, which can surface wildly
+        oversized/undersized items as "substitutes". With dims given,
+        near-size matches are ranked first.
 
         Args:
             material_name: the out-of-stock BOM material label e.g. "Bleach BOARD"
+            width: BOM material width in inches (from get_product_bom_pt3), if known
+            height: BOM material height in inches (from get_product_bom_pt3), if known
+            gsm: BOM material GSM (from get_product_bom_pt3), if known
         """
         from database import get_engine
-        original, subs = find_substitute_materials_pt3(get_engine(), material_name)
+        original, subs = find_substitute_materials_pt3(get_engine(), material_name, width, height, gsm)
 
         if not subs:
+            dim_note = f" near {width}x{height} in, GSM {gsm}" if any([width, height, gsm]) else ""
             return (
-                f"No substitute materials found in PT-3 stock for '{material_name}'. "
+                f"No substitute materials found in PT-3 stock for '{material_name}'{dim_note}. "
                 f"No similar items with available stock exist in stock_p3."
             )
 
-        lines = [f"PT-3 substitutes for '{material_name}' — items with stock in same category:\n"]
-        lines.append(f"{'Item Name':<40} {'Code':<12} {'Stock kg':>12} {'Category':<20}")
-        lines.append("-" * 88)
+        dim_note = f" (ranked by closeness to {width}x{height} inches, GSM {gsm})" if any([width, height, gsm]) else " (sorted by stock quantity — no dimensions given)"
+        lines = [f"PT-3 substitutes for '{material_name}'{dim_note}:\n"]
+        lines.append(f"{'Item Name':<40} {'Code':<12} {'Dim%':>6} {'Stock kg':>12} {'Category':<20}")
+        lines.append("-" * 96)
         for s in subs:
+            dim_str = f"{s['dim_score']:.0%}" if s.get("dim_score") is not None else "—"
             lines.append(
                 f"{(s['item_name'] or ''):<40} "
                 f"{s['item_code']:<12} "
+                f"{dim_str:>6} "
                 f"{float(s['total_closing_kg'] or 0):>12,.2f} "
                 f"{(s.get('sub_category') or s.get('item_group') or ''):<20}"
             )
