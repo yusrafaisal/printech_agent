@@ -1479,6 +1479,38 @@ def _score_and_sort(rows, bom_w, bom_h, bom_gsm, name_sim_key="sim"):
     return rows
 
 
+def _dim_matches_strict(bom_w, bom_h, bom_gsm, sw, sh, sg, tolerance=_DIM_TOLERANCE):
+    """
+    True only if EVERY comparable dimension (present on both BOM and stock
+    side) is independently within tolerance. Unlike _dim_score — which
+    averages across axes, so one close axis can offset two badly-off ones —
+    this requires width AND height AND gsm to each pass on their own
+    whenever both sides have a value for that axis.
+
+    Used for group-level "does this brand genuinely stock something near
+    this size" filtering. NOT used by the tiered item matcher, which
+    intentionally keeps the looser averaged score to cast a wide candidate
+    net before re-ranking.
+
+    Requires at least one comparable axis to exist; an item with nothing
+    comparable to the BOM dims returns False rather than passing by default.
+    """
+    checked = False
+    if bom_w and sw:
+        checked = True
+        if abs(bom_w - sw) / max(bom_w, 0.001) > tolerance:
+            return False
+    if bom_h and sh:
+        checked = True
+        if abs(bom_h - sh) / max(bom_h, 0.001) > tolerance:
+            return False
+    if bom_gsm and sg:
+        checked = True
+        if abs(bom_gsm - sg) / max(bom_gsm, 0.001) > tolerance:
+            return False
+    return checked
+
+
 def _sub_category_for(material_name: str):
     """Return the stock_p3.sub_category that matches this BOM material_name, or None."""
     lower = material_name.lower()
@@ -1763,12 +1795,13 @@ def get_item_groups_for_material_pt3(engine, material_name: str,
     count and total closing stock, best-stocked first.
 
     When bom_width/height/gsm are given, counts/sums ONLY the items in each
-    group whose parsed dimensions fall within tolerance (dim_score >= 0.1,
-    same ±20% tolerance used elsewhere) — NOT every item the brand carries.
-    A brand with huge stock in an unrelated size should not outrank a brand
-    that actually stocks something close to the needed dimension. Without
-    dims, falls back to totalling every item in the group (nothing to filter
-    by).
+    group where EVERY comparable dimension independently falls within ±20%
+    tolerance (strict AND — not an averaged score, so an item can't pass by
+    being close on only one axis while badly off on the others) — NOT every
+    item the brand carries. A brand with huge stock in an unrelated size
+    should not outrank a brand that actually stocks something close to the
+    needed dimension. Without dims, falls back to totalling every item in the
+    group (nothing to filter by).
 
     Used as step 1 of the group-first matching flow: when a direct name+dim
     match isn't confident, show the user which brands have stock NEAR this
@@ -1795,7 +1828,7 @@ def get_item_groups_for_material_pt3(engine, material_name: str,
         near = []
         for r in raw_rows:
             sw, sh, sg = _parse_dims(r["item_name"])
-            if _dim_score(bom_width, bom_height, bom_gsm, sw, sh, sg) >= 0.1:
+            if _dim_matches_strict(bom_width, bom_height, bom_gsm, sw, sh, sg):
                 near.append(r)
         raw_rows = near
 
