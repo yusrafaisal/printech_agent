@@ -83,7 +83,16 @@ C) User asks "show stock" / wants to check stock for a BOM material you already
 D) User asks about a specific raw material/brand directly by name, NOT tied to
    a BOM lookup (e.g. "show polo stock", "search for X in stock"):
    → Call find_stock_material directly — this is a plain keyword search, no
-     group selection needed
+     group selection needed. No dims to pass here since there's no BOM
+     context driving the search.
+
+D2) find_stock_groups_pt3 says it couldn't resolve a category for a BOM
+    material (material name doesn't map to a known category, e.g. "CMP",
+    "WTL"):
+   → Call find_stock_material(query, width, height, gsm) as the fallback —
+     ALWAYS pass the width/height/gsm you already have from
+     get_product_bom_pt3, so results are still ranked by dimension
+     closeness even though there's no category to group by
 
 E) A material is out of stock / insufficient:
    → Call find_substitutes_pt3(material_name, width, height, gsm) — ALWAYS
@@ -297,27 +306,45 @@ def build_tools(session_key: str):
         return "\n".join(lines)
 
     @tool
-    def find_stock_material(query: str) -> str:
+    def find_stock_material(
+        query: str,
+        width: float = None,
+        height: float = None,
+        gsm: float = None,
+    ) -> str:
         """
         Directly search stock_p3 for a raw material by name or keyword.
         Use when the user asks about a specific material in PT-3 stock,
-        or to verify what stock exists for a material type.
+        or to verify what stock exists for a material type — including the
+        fallback case where find_stock_groups_pt3 couldn't resolve a category
+        for a BOM material name (e.g. "WTL", "CMP") and you still have
+        width/height/gsm from get_product_bom_pt3 to rank against. ALWAYS
+        pass those dims when you have them, even for this direct-search
+        tool — without them results are ordered by text match/stock quantity
+        only, not by how close the item actually is to the needed size.
 
         Args:
             query: material name or keyword to search
+            width: BOM material width in inches (from get_product_bom_pt3), if known
+            height: BOM material height in inches (from get_product_bom_pt3), if known
+            gsm: BOM material GSM (from get_product_bom_pt3), if known
         """
         from database import get_engine
-        results = search_stock_p3_direct(get_engine(), query)
+        results = search_stock_p3_direct(get_engine(), query, width, height, gsm)
         if not results:
             return f"No PT-3 stock items found matching '{query}'."
 
-        lines = [f"PT-3 Stock search for '{query}':\n"]
-        lines.append(f"{'Item Name':<40} {'Code':<12} {'Stock kg':>12} {'Group':<20}")
-        lines.append("-" * 88)
+        has_dims = any([width, height, gsm])
+        dim_note = f" (ranked by closeness to {width}x{height} inches, GSM {gsm})" if has_dims else ""
+        lines = [f"PT-3 Stock search for '{query}'{dim_note}:\n"]
+        lines.append(f"{'Item Name':<40} {'Code':<12} {'Dim%':>6} {'Stock kg':>12} {'Group':<20}")
+        lines.append("-" * 96)
         for r in results:
+            dim_str = f"{r['dim_score']:.0%}" if r.get("dim_score") is not None else "—"
             lines.append(
                 f"{(r['item_name'] or ''):<40} "
                 f"{r['item_code']:<12} "
+                f"{dim_str:>6} "
                 f"{float(r['total_closing_kg'] or 0):>12,.2f} "
                 f"{(r['item_group'] or ''):<20}"
             )

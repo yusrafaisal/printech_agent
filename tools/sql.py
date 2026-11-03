@@ -1803,15 +1803,31 @@ def check_material_availability_pt3(engine, product_name_or_code: str, order_qty
     }
 
 
-def search_stock_p3_direct(engine, query: str, limit: int = 8):
+def search_stock_p3_direct(engine, query: str,
+                            width: float = None, height: float = None, gsm: float = None,
+                            limit: int = 8):
     """
     Direct fuzzy search of stock_p3 by item_description.
     Constrained to the matching sub_category when the query resolves to one
     (same mapping used by the tiered BOM matcher), so a brand/group name that
     happens to share a word with the query (e.g. "Board One") doesn't leak in
     for an unrelated category.
+
+    If width/height/gsm are given, the candidate pool is additionally ranked
+    by dimension closeness via _rank_rows_by_dimension (same strict, tiered
+    fallback standard used everywhere else in this module) — this is the
+    path used for a material whose name doesn't resolve to a known category
+    (sub_cat is None), which previously returned a flat, unranked list even
+    when the caller had real dims to rank against. Without dims, behavior is
+    unchanged (text-similarity/stock-quantity order only).
     """
-    sub_cat = _sub_category_for(query)
+    sub_cat  = _sub_category_for(query)
+    has_dims = any(x and x > 0 for x in [width, height, gsm])
+    # Dimension ranking needs a wider candidate pool than the final result
+    # count — pulling only `limit` sim-ranked rows up front would throw away
+    # items that score low on text similarity but are actually the closest
+    # dimension match (exactly the WTL-style gap this fix addresses).
+    fetch_limit = 200 if has_dims else limit
 
     if sub_cat:
         # The query is a BOM category label (e.g. "DUPLEX BOARD IMPORTED"), not a
@@ -1819,7 +1835,7 @@ def search_stock_p3_direct(engine, query: str, limit: int = 8):
         # category (ECONO REELS, BULLEHSHAH, etc). Once we know the category,
         # that IS the relevance signal: pull every item in it, no text-similarity
         # gate on top. sim is still computed so same-text matches (e.g. "Board
-        # One") sort first, but it's not used to filter anything out.
+        # One") sort first when there are no dims to rank by instead.
         rows = _fetch_stock_rows(engine, f"""
             SELECT item_code, item_description AS item_name,
                    {_STOCK_SUM} AS total_closing_kg,
@@ -1829,13 +1845,13 @@ def search_stock_p3_direct(engine, query: str, limit: int = 8):
             WHERE sub_category ILIKE :cat
             GROUP BY item_code, item_description, sub_category, item_group
             ORDER BY sim DESC, total_closing_kg DESC LIMIT :lim
-        """, {"q": query, "cat": f"%{sub_cat}%", "lim": limit})
+        """, {"q": query, "cat": f"%{sub_cat}%", "lim": fetch_limit})
         if rows:
-            return rows
+            return _rank_rows_by_dimension(rows, width, height, gsm, limit) if has_dims else rows[:limit]
         # Category resolved but nothing in stock for it — fall through to the
         # unconstrained text search below rather than returning nothing.
 
-    return _fetch_stock_rows(engine, f"""
+    rows = _fetch_stock_rows(engine, f"""
         SELECT item_code, item_description AS item_name,
                {_STOCK_SUM} AS total_closing_kg,
                item_group, sub_category,
@@ -1845,7 +1861,8 @@ def search_stock_p3_direct(engine, query: str, limit: int = 8):
            OR LOWER(item_description) LIKE LOWER(:like)
         GROUP BY item_code, item_description, sub_category, item_group
         ORDER BY sim DESC LIMIT :lim
-    """, {"q": query, "like": f"%{query}%", "lim": limit})
+    """, {"q": query, "like": f"%{query}%", "lim": fetch_limit})
+    return _rank_rows_by_dimension(rows, width, height, gsm, limit) if has_dims else rows
 
 
 def get_item_groups_for_material_pt3(engine, material_name: str,
