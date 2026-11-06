@@ -140,7 +140,7 @@ if __name__ == "__main__":
     print(f"  - {SALE_ORDER_P1_FILE}")
     print(f"  - {SALE_ORDER_P3_FILE}")
     print(f"  - {COMPLAINTS_FILE}")
-print(f"  - {PRODUCT_BOM_PT3_FILE}")
+    print(f"  - {PRODUCT_BOM_PT3_FILE}")
     print(f"Backups saved to: {BACKUP_FOLDER}")
     print(f"Poll interval: every {POLL_INTERVAL_S // 60} minutes")
     print("\nPress Ctrl+C to stop.\n")
