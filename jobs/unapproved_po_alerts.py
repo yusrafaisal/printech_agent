@@ -155,7 +155,11 @@ def _parse_mrn(filepath: str, cutoff_date) -> list[dict]:
                     current_date = date_val.date()
                 else:
                     current_date = pd.to_datetime(str(date_val), dayfirst=True).date()
-                current_mrn_no   = _sv(row, 1)
+                raw_mrn = _sv(row, 1)
+                try:
+                    current_mrn_no = str(int(float(raw_mrn))) if raw_mrn else ""
+                except Exception:
+                    current_mrn_no = raw_mrn
                 current_supplier = _sv(row, 3)
             except Exception:
                 pass  # not a date cell, carry forward
@@ -167,9 +171,17 @@ def _parse_mrn(filepath: str, cutoff_date) -> list[dict]:
         if current_date > cutoff_date:
             continue
 
-        # Must have PO No. and Item Code
-        po_no     = _sv(row, 4)
-        item_code = _sv(row, 6)
+        # Must have PO No. and Item Code — normalise Excel float strings
+        raw_po   = _sv(row, 4)
+        raw_item = _sv(row, 6)
+        try:
+            po_no = str(int(float(raw_po))) if raw_po else ""
+        except Exception:
+            po_no = raw_po
+        try:
+            item_code = str(int(float(raw_item))) if raw_item else ""
+        except Exception:
+            item_code = raw_item
         if not po_no or not item_code:
             continue
 
@@ -258,11 +270,25 @@ def _parse_po_log_lookup(filepath: str) -> dict[tuple, dict]:
             continue
 
         # Track current PO No. from col 1 when it appears
+        # Excel stores numbers as floats so "26110001" comes in as "26110001.0"
         po_val = _sv(row, 1)
-        if po_val and po_val.isdigit():
-            current_po_no = po_val
+        if po_val:
+            # Normalise: strip trailing .0 so "26110001.0" → "26110001"
+            try:
+                po_val_norm = str(int(float(po_val)))
+            except Exception:
+                po_val_norm = po_val
+            # Only update if it looks like a PO number (all digits)
+            if po_val_norm.isdigit():
+                current_po_no = po_val_norm
 
-        item_code = _sv(row, 2)
+        # Normalise item code the same way
+        raw_item = _sv(row, 2)
+        try:
+            item_code = str(int(float(raw_item))) if raw_item else ""
+        except Exception:
+            item_code = raw_item
+
         if not item_code or not current_po_no:
             continue
 
