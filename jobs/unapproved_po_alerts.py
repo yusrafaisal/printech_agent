@@ -2,19 +2,30 @@
 jobs/unapproved_po_alerts.py
 
 Scheduled job: every Monday and Wednesday at 3:00 PM PKT (10:00 UTC).
-Reads fin_tlog_receipt_sf_nm_1.xls from the ERP network drive.
-Finds all Un-Approved POs where the MRN date is <= today - 3 days (i.e. sitting
-unapproved for 3+ days — 2-day buffer, alert fires on day 3 and keeps firing until approved).
 
-Groups line items by P.O. No. and sums the Total Amount per PO.
-  - Total < 2,500,000 PKR  → email WAQAS_RECIPIENTS  (< 25 lac)
-  - Total >= 2,500,000 PKR → email DIRECTOR_RECIPIENTS (>= 25 lac)
+Two ERP files are read and joined on P.O. No.:
+
+1. fin_tlog_po_sf_1.xls  — PURCHASE ORDER LOG
+   Source of truth for: PO date, supplier name, item descriptions, App. Status.
+   We read only Un-Approved rows whose PO date is 3+ days old (2-day buffer).
+
+2. fin_tlog_receipt_sf_nm_1.xls  — MRN LISTING (Un-Approved section)
+   Source of truth for: Total Amount (PKR) per MRN line.
+   Summed per P.O. No. and joined onto the PO log rows.
+
+Threshold split on joined PO total:
+  - Total < 2,500,000 PKR  (< 25 lac)  → email WAQAS_RECIPIENTS
+  - Total >= 2,500,000 PKR (>= 25 lac) → email DIRECTOR_RECIPIENTS
+
+Keeps firing every Mon/Wed until the PO is approved (file no longer contains it
+as Un-Approved, or its date moves within the 2-day buffer).
 
 Registered in server.py lifespan via AsyncIOScheduler.
 """
 
 import logging
 import os
+import re
 import smtplib
 from datetime import datetime, timedelta
 from email.mime.multipart import MIMEMultipart
@@ -33,227 +44,377 @@ from config import (
 logger = logging.getLogger(__name__)
 
 # ── Recipients ────────────────────────────────────────────────────────────────
-# TODO: replace with real emails before go-live
+# TODO: replace placeholder emails before go-live
 WAQAS_RECIPIENTS = [
-    # {"name": "Waqas",        "email": "waqas@printechpackages.com"},       # TODO
-    {"name": "Yusra Faisal", "email": "yusra.faisal@printechpackages.com"},  # testing
+    # {"name": "Waqas",        "email": "waqas@printechpackages.com"},        # TODO
+    {"name": "Yusra Faisal", "email": "yusra.faisal@printechpackages.com"}, # testing
 ]
 
 DIRECTOR_RECIPIENTS = [
-    # {"name": "Director",     "email": "director@printechpackages.com"},    # TODO
-    {"name": "Yusra Faisal", "email": "yusra.faisal@printechpackages.com"},  # testing
+    # {"name": "Director",     "email": "director@printechpackages.com"},     # TODO
+    {"name": "Yusra Faisal", "email": "yusra.faisal@printechpackages.com"}, # testing
 ]
 
-# ── File ──────────────────────────────────────────────────────────────────────
-MRN_FILE = "fin_tlog_receipt_sf_nm_1.xls"
+# ── Files ─────────────────────────────────────────────────────────────────────
+PO_LOG_FILE  = "fin_tlog_po_sf_1.xls"
+MRN_FILE     = "fin_tlog_receipt_sf_nm_1.xls"
 
-THRESHOLD_PKR = 2_500_000   # 25 lac = 2,500,000 PKR
-APPROVAL_LAG_DAYS = 3        # 2-day buffer; alert fires from day 3 onward
+THRESHOLD_PKR     = 2_500_000  # 25 lac
+APPROVAL_LAG_DAYS = 3          # 2-day buffer; alert fires from day 3 onward
 
 
-# ── Parser ────────────────────────────────────────────────────────────────────
+# ══════════════════════════════════════════════════════════════════════════════
+# PARSER 1 — PO Log  (fin_tlog_po_sf_1.xls)
+# ══════════════════════════════════════════════════════════════════════════════
+#
+# Observed column layout (0-indexed, from screenshot):
+#   A=0  Date
+#   B=1  PO. No.
+#   C=2  Item Code
+#   D=3  Item Description
+#   E=4  Sch. Date
+#   F=5  Days
+#   G=6  Rate
+#   H=7  P.O. Qty
+#   I=8  P.O. KGS
+#   J=9  Unit
+#   K=10 MRN. Qty.
+#   L=11 MRN. KGS
+#   M=12 Bal. Qty.
+#   N=13 App. Status
+#   O=14 Remarks
+#
+# Structure:
+#   - Row with "PURCHASE ORDER LOG" near top → skip until header row
+#   - Header row contains "Date", "PO. No.", "App. Status" etc.
+#   - Section headers like "GRAVURE" (single non-empty cell, all caps)
+#   - Supplier/group headers like "010200030143 - RESIN UNIT"
+#   - Data rows: Date in col A (first item of a PO), continuation rows have
+#     blank Date and blank PO No. but have Item Code in col C
+#   - DOC. Total rows: "DOC.  Total =" text somewhere in row → skip
 
-def _parse_mrn_file(filepath: str) -> list[dict]:
+def _parse_po_log(filepath: str, cutoff_date) -> list[dict]:
     """
-    Parse fin_tlog_receipt_sf_nm_1.xls.
-    Returns one dict per Un-Approved item row (skips totals, headers, blank rows).
+    Returns list of dicts, one per Un-Approved item line, filtered to
+    POs whose date <= cutoff_date.
 
-    Columns detected from the sample data:
-      Date | MRN.No. | Supplier | P.O.No. | D.C.No. | Item Code | Item Named |
-      PO Type | Quantity | Unit | Rate | Amount | Other Amount | NET Amount |
-      GST Amount | Total Amount | Cons.Code | Sub-Category | FOC
+    Each dict:
+      po_no, po_date, supplier, item_code, item_desc, rate,
+      po_qty, unit, mrn_qty, bal_qty, app_status
     """
     df = pd.read_excel(filepath, engine="xlrd", header=None)
 
-    # ── Find header row ───────────────────────────────────────────────────────
+    # ── Find header row (contains "Date" and "App. Status") ──────────────────
     header_row_idx = None
     for i, row in df.iterrows():
-        vals = [str(v).strip().lower() for v in row if pd.notna(v)]
-        if "date" in vals and "supplier" in vals:
+        vals_lower = [str(v).strip().lower() for v in row if pd.notna(v)]
+        if "date" in vals_lower and any("app" in v for v in vals_lower):
             header_row_idx = i
             break
 
     if header_row_idx is None:
-        raise ValueError("Could not find header row in MRN file")
+        raise ValueError("[po_log] Could not find header row")
 
-    # ── Map columns by header name ────────────────────────────────────────────
-    header_row = df.iloc[header_row_idx]
-    col_index = {}
-    for idx, val in enumerate(header_row):
-        if pd.notna(val):
-            col_index[str(val).strip().lower()] = idx
+    # Fixed column positions based on observed structure
+    C_DATE        = 0
+    C_PO_NO       = 1
+    C_ITEM_CODE   = 2
+    C_ITEM_DESC   = 3
+    C_RATE        = 6
+    C_PO_QTY      = 7
+    C_UNIT        = 9
+    C_MRN_QTY     = 10
+    C_BAL_QTY     = 12
+    C_APP_STATUS  = 13
 
-    def _ci(name: str) -> int | None:
-        """Case-insensitive partial column lookup."""
-        for k, v in col_index.items():
-            if name.lower() in k:
-                return v
-        return None
+    def _sv(row, col):
+        try:
+            v = row.iloc[col]
+            return "" if pd.isna(v) else str(v).strip()
+        except Exception:
+            return ""
 
-    COL_DATE     = _ci("date")
-    COL_MRN      = _ci("mrn")
-    COL_SUPPLIER = _ci("supplier")
-    COL_PO       = _ci("p.o")       # "P.O. No."
-    COL_DC       = _ci("d.c")       # "D.C. No."
-    COL_ITEM_CODE= _ci("item code")
-    COL_ITEM_NAME= _ci("item named")
-    COL_PO_TYPE  = _ci("po type")
-    COL_QTY      = _ci("quantity")
-    COL_UNIT     = _ci("unit")
-    COL_RATE     = _ci("rate")
-    COL_TOTAL    = _ci("total")     # "Total Amount" (last money column)
-
-    # Fallback: "Total Amount" may appear after "GST Amount" — grab rightmost "total"
-    if COL_TOTAL is None:
-        for k, v in col_index.items():
-            if "total" in k:
-                COL_TOTAL = v  # keeps overwriting → ends up at last match
+    def _fv(row, col):
+        try:
+            v = row.iloc[col]
+            if pd.isna(v):
+                return 0.0
+            return float(str(v).replace(",", ""))
+        except Exception:
+            return 0.0
 
     rows = []
-    in_unapproved_section = False
+    current_supplier = ""
+    current_po_no    = ""
+    current_po_date  = None
 
     for i, row in df.iterrows():
         if i <= header_row_idx:
             continue
 
-        # Detect section header "Un-Approved"
-        row_text = " ".join(str(v).strip() for v in row if pd.notna(v))
-        if "un-approved" in row_text.lower() and len(row_text.strip()) < 40:
-            in_unapproved_section = True
+        row_text = " ".join(_sv(row, c) for c in range(min(len(row), 16)))
+
+        # Skip DOC. Total rows
+        if "doc." in row_text.lower() and "total" in row_text.lower():
             continue
 
-        # Stop at any other approval-status section (e.g. "Approved")
-        if in_unapproved_section:
-            first_nonempty = next((str(v).strip() for v in row if pd.notna(v)), "")
-            if first_nonempty.lower() in ("approved", "posted") and len(row_text.strip()) < 40:
-                in_unapproved_section = False
+        # Detect supplier/group header rows:
+        # Pattern: "XXXXXXXXX - SUPPLIER NAME" in col B (index 1), rest blank
+        # or a section header like "GRAVURE" in col A
+        nonempty_cols = [c for c in range(min(len(row), 16)) if _sv(row, c)]
+
+        # Single-cell section header (e.g. "GRAVURE", "All")
+        if len(nonempty_cols) == 1 and nonempty_cols[0] in (0, 1):
+            val = _sv(row, nonempty_cols[0])
+            if val.isupper() and len(val) > 2:
+                continue  # section divider, skip
+            # Check supplier pattern: digits - NAME
+            if re.match(r'^\d{12,}\s*-\s*.+', val):
+                current_supplier = val.split("-", 1)[1].strip()
                 continue
 
-        if not in_unapproved_section:
+        # Supplier header: col B has "ID - NAME", col A blank
+        col_b = _sv(row, 1)
+        col_a = _sv(row, 0)
+        if col_a == "" and re.match(r'^\d{9,}\s*-\s*.+', col_b):
+            current_supplier = col_b.split("-", 1)[1].strip()
             continue
 
-        # Skip if no date in date column (totals / blank / store-header rows)
-        if COL_DATE is None:
-            continue
-        date_val = row.iloc[COL_DATE] if COL_DATE < len(row) else None
-        if pd.isna(date_val):
+        # Data row: must have App. Status
+        app_status = _sv(row, C_APP_STATUS)
+        if not app_status:
             continue
 
-        # Date must be a real date
-        try:
-            if hasattr(date_val, "strftime"):
-                mrn_date = date_val.date()
-            else:
-                mrn_date = pd.to_datetime(str(date_val), dayfirst=True).date()
-        except Exception:
+        # Only Un-Approved
+        if "un-approved" not in app_status.lower():
             continue
 
-        # Skip "P.V. No." continuation rows — MRN will be 0 or non-numeric
-        mrn_val = row.iloc[COL_MRN] if COL_MRN is not None and COL_MRN < len(row) else None
-        mrn_str = str(mrn_val).strip() if pd.notna(mrn_val) else ""
-        # P.V. No. rows have "P.V. No." as first cell — skip them
-        if "p.v" in mrn_str.lower():
-            continue
-        # Skip document-total rows
-        if "document total" in row_text.lower():
-            continue
+        # New PO: has a date in col A and PO No. in col B
+        date_val = row.iloc[C_DATE] if C_DATE < len(row) else None
+        po_val   = _sv(row, C_PO_NO)
 
-        def _s(col):
-            if col is None or col >= len(row):
-                return ""
-            v = row.iloc[col]
-            return "" if pd.isna(v) else str(v).strip()
-
-        def _f(col):
-            if col is None or col >= len(row):
-                return 0.0
-            v = row.iloc[col]
-            if pd.isna(v):
-                return 0.0
+        if pd.notna(date_val) and po_val:
             try:
-                return float(str(v).replace(",", ""))
+                if hasattr(date_val, "date"):
+                    current_po_date = date_val.date()
+                else:
+                    current_po_date = pd.to_datetime(str(date_val), dayfirst=True).date()
+                current_po_no = po_val
             except Exception:
-                return 0.0
+                pass
+        # Continuation row of same PO: blank date/po, but has item code
+        # current_po_no / current_po_date carry forward
+
+        if not current_po_no or current_po_date is None:
+            continue
+
+        # Apply date cutoff
+        if current_po_date > cutoff_date:
+            continue
+
+        item_code = _sv(row, C_ITEM_CODE)
+        item_desc = _sv(row, C_ITEM_DESC)
+        if not item_code and not item_desc:
+            continue
 
         rows.append({
-            "date":       mrn_date,
-            "mrn_no":     _s(COL_MRN),
-            "supplier":   _s(COL_SUPPLIER),
-            "po_no":      _s(COL_PO),
-            "dc_no":      _s(COL_DC),
-            "item_code":  _s(COL_ITEM_CODE),
-            "item_name":  _s(COL_ITEM_NAME),
-            "po_type":    _s(COL_PO_TYPE),
-            "quantity":   _f(COL_QTY),
-            "unit":       _s(COL_UNIT),
-            "rate":       _f(COL_RATE),
-            "total":      _f(COL_TOTAL),
+            "po_no":      current_po_no,
+            "po_date":    current_po_date,
+            "supplier":   current_supplier,
+            "item_code":  item_code,
+            "item_desc":  item_desc,
+            "rate":       _fv(row, C_RATE),
+            "po_qty":     _fv(row, C_PO_QTY),
+            "unit":       _sv(row, C_UNIT),
+            "mrn_qty":    _fv(row, C_MRN_QTY),
+            "bal_qty":    _fv(row, C_BAL_QTY),
         })
 
     return rows
 
 
-# ── Email builder ─────────────────────────────────────────────────────────────
+# ══════════════════════════════════════════════════════════════════════════════
+# PARSER 2 — MRN Receipt file  (fin_tlog_receipt_sf_nm_1.xls)
+# ══════════════════════════════════════════════════════════════════════════════
+#
+# Observed column layout (0-indexed, from screenshot):
+#   A=0   Date
+#   B=1   MRN. No.
+#   C=2   (blank / merged — part of MRN No. display)
+#   D=3   Supplier
+#   E=4   P.O. No.
+#   F=5   D.C. No.
+#   G=6   Item Code
+#   H=7   Item Named
+#   I=8   PO Type
+#   J=9   Quantity
+#   K=10  Unit
+#   L=11  Rate
+#   M=12  Amount
+#   N=13  Other Amount
+#   O=14  NET Amount
+#   P=15  GST Amount
+#   Q=16  Total Amount   ← we want this
+#   R=17  Cons. Code
+#   S=18  Code
+#   T=19  Sub-Category
+#   U=20  FOC
+#
+# Returns: dict of { po_no -> total_amount } summed across all MRN lines
+
+def _parse_mrn_totals(filepath: str) -> dict[str, float]:
+    """
+    Parse the MRN receipt file and return {po_no: sum_of_total_amount}
+    for all Un-Approved rows only.
+    """
+    df = pd.read_excel(filepath, engine="xlrd", header=None)
+
+    # Find header row: contains "Date" and "Supplier"
+    header_row_idx = None
+    for i, row in df.iterrows():
+        vals_lower = [str(v).strip().lower() for v in row if pd.notna(v)]
+        if "date" in vals_lower and "supplier" in vals_lower:
+            header_row_idx = i
+            break
+
+    if header_row_idx is None:
+        raise ValueError("[mrn] Could not find header row")
+
+    # Fixed column positions
+    C_DATE     = 0
+    C_MRN_NO   = 1
+    C_SUPPLIER = 3
+    C_PO_NO    = 4
+    C_TOTAL    = 16   # "Total Amount" column
+
+    def _sv(row, col):
+        try:
+            v = row.iloc[col]
+            return "" if pd.isna(v) else str(v).strip()
+        except Exception:
+            return ""
+
+    def _fv(row, col):
+        try:
+            v = row.iloc[col]
+            if pd.isna(v):
+                return 0.0
+            return float(str(v).replace(",", ""))
+        except Exception:
+            return 0.0
+
+    po_totals: dict[str, float] = {}
+    in_unapproved = False
+
+    for i, row in df.iterrows():
+        if i <= header_row_idx:
+            continue
+
+        row_vals = [_sv(row, c) for c in range(min(len(row), 22))]
+        row_text = " ".join(row_vals)
+
+        # Section detection
+        nonempty = [v for v in row_vals if v]
+        if len(nonempty) <= 2:
+            joined = " ".join(nonempty).lower()
+            if "un-approved" in joined:
+                in_unapproved = True
+                continue
+            if in_unapproved and joined in ("approved", "posted"):
+                in_unapproved = False
+                continue
+
+        if not in_unapproved:
+            continue
+
+        # Skip P.V. No. rows, Document Total rows, store-header rows
+        first = _sv(row, 0)
+        if "p.v" in first.lower():
+            continue
+        if "document total" in row_text.lower():
+            continue
+        if "no. of pallets" in row_text.lower():
+            continue
+
+        # Must have a real date
+        date_val = row.iloc[C_DATE] if C_DATE < len(row) else None
+        if pd.isna(date_val):
+            continue
+        try:
+            if not hasattr(date_val, "date"):
+                pd.to_datetime(str(date_val), dayfirst=True)
+        except Exception:
+            continue
+
+        po_no = _sv(row, C_PO_NO)
+        if not po_no:
+            continue
+
+        total = _fv(row, C_TOTAL)
+        po_totals[po_no] = po_totals.get(po_no, 0.0) + total
+
+    return po_totals
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# EMAIL BUILDER
+# ══════════════════════════════════════════════════════════════════════════════
 
 def _fmt(n: float) -> str:
-    """Format number with commas, no decimals."""
     return f"{int(round(n)):,}"
 
 
-def _build_email_html(
-    recipient_name: str,
-    po_groups: list[dict],
-    as_on: str,
-) -> str:
+def _build_email_html(recipient_name: str, po_groups: list[dict], as_on: str) -> str:
     """
     po_groups: list of dicts, one per PO:
-      { po_no, supplier, date, days_pending, items: [...], total_amount }
+      { po_no, supplier, po_date, days_pending, items:[...], total_amount }
+    Each item: { item_code, item_desc, rate, po_qty, unit, mrn_qty, bal_qty }
     """
-    po_blocks = ""
     grand_total = sum(g["total_amount"] for g in po_groups)
+    po_blocks = ""
 
     for g in po_groups:
         item_rows = ""
         for it in g["items"]:
             item_rows += f"""
             <tr>
-              <td style="padding:5px 8px;border:1px solid #ddd;">{it["mrn_no"]}</td>
-              <td style="padding:5px 8px;border:1px solid #ddd;">{it["date"].strftime("%d/%m/%Y")}</td>
               <td style="padding:5px 8px;border:1px solid #ddd;">{it["item_code"]}</td>
-              <td style="padding:5px 8px;border:1px solid #ddd;">{it["item_name"]}</td>
-              <td style="padding:5px 8px;border:1px solid #ddd;text-align:right;">{_fmt(it["quantity"])} {it["unit"]}</td>
+              <td style="padding:5px 8px;border:1px solid #ddd;">{it["item_desc"]}</td>
+              <td style="padding:5px 8px;border:1px solid #ddd;text-align:right;">{_fmt(it["po_qty"])} {it["unit"]}</td>
+              <td style="padding:5px 8px;border:1px solid #ddd;text-align:right;">{_fmt(it["mrn_qty"])}</td>
+              <td style="padding:5px 8px;border:1px solid #ddd;text-align:right;">{_fmt(it["bal_qty"])}</td>
               <td style="padding:5px 8px;border:1px solid #ddd;text-align:right;">{_fmt(it["rate"])}</td>
-              <td style="padding:5px 8px;border:1px solid #ddd;text-align:right;font-weight:bold;">
-                PKR {_fmt(it["total"])}
-              </td>
             </tr>"""
 
-        days_color = "#c0392b" if g["days_pending"] >= 4 else "#e67e22"
+        days_color = "#c0392b" if g["days_pending"] >= 5 else "#e67e22"
+        total_str  = f"PKR {_fmt(g['total_amount'])}" if g["total_amount"] > 0 else "—"
+
         po_blocks += f"""
         <div style="margin-bottom:28px;">
-          <table style="width:100%;border-collapse:collapse;margin-bottom:4px;">
+          <table style="width:100%;border-collapse:collapse;margin-bottom:6px;">
             <tr>
               <td style="font-size:13px;">
                 <strong>P.O. No.:</strong> {g["po_no"]} &nbsp;|&nbsp;
-                <strong>Supplier:</strong> {g["supplier"]} &nbsp;|&nbsp;
-                <strong>MRN Date:</strong> {g["date"].strftime("%d/%m/%Y")} &nbsp;|&nbsp;
-                <strong style="color:{days_color};">Pending: {g["days_pending"]} day{"s" if g["days_pending"] != 1 else ""}</strong>
+                <strong>Supplier:</strong> {g["supplier"] or "—"} &nbsp;|&nbsp;
+                <strong>PO Date:</strong> {g["po_date"].strftime("%d/%m/%Y")} &nbsp;|&nbsp;
+                <strong style="color:{days_color};">
+                  Pending: {g["days_pending"]} day{"s" if g["days_pending"] != 1 else ""}
+                </strong>
               </td>
               <td style="text-align:right;font-size:13px;">
-                <strong>PO Total: PKR {_fmt(g["total_amount"])}</strong>
+                <strong>PO Total: {total_str}</strong>
               </td>
             </tr>
           </table>
           <table style="border-collapse:collapse;width:100%;font-size:12px;">
             <thead>
               <tr style="background-color:#1F3166;color:#fff;">
-                <th style="padding:6px 8px;border:1px solid #ccc;text-align:left;">MRN No.</th>
-                <th style="padding:6px 8px;border:1px solid #ccc;text-align:left;">Date</th>
                 <th style="padding:6px 8px;border:1px solid #ccc;text-align:left;">Item Code</th>
-                <th style="padding:6px 8px;border:1px solid #ccc;text-align:left;">Item Name</th>
-                <th style="padding:6px 8px;border:1px solid #ccc;text-align:right;">Qty</th>
+                <th style="padding:6px 8px;border:1px solid #ccc;text-align:left;">Item Description</th>
+                <th style="padding:6px 8px;border:1px solid #ccc;text-align:right;">PO Qty</th>
+                <th style="padding:6px 8px;border:1px solid #ccc;text-align:right;">MRN Qty</th>
+                <th style="padding:6px 8px;border:1px solid #ccc;text-align:right;">Bal. Qty</th>
                 <th style="padding:6px 8px;border:1px solid #ccc;text-align:right;">Rate</th>
-                <th style="padding:6px 8px;border:1px solid #ccc;text-align:right;">Total (PKR)</th>
               </tr>
             </thead>
             <tbody>{item_rows}
@@ -268,8 +429,8 @@ def _build_email_html(
   <p>Dear <strong>{recipient_name}</strong>,</p>
 
   <p>The following <strong>{len(po_groups)} Purchase Order{"s" if len(po_groups) != 1 else ""}</strong>
-  remain <strong style="color:#c0392b;">Un-Approved</strong> for 3 or more days as on <strong>{as_on}</strong>.
-  Kindly review and approve at your earliest.</p>
+  remain <strong style="color:#c0392b;">Un-Approved</strong> for 3 or more days as on
+  <strong>{as_on}</strong>. Kindly review and approve at your earliest.</p>
 
   {po_blocks}
 
@@ -291,7 +452,9 @@ def _build_email_html(
 </html>"""
 
 
-# ── Send helper ───────────────────────────────────────────────────────────────
+# ══════════════════════════════════════════════════════════════════════════════
+# SEND HELPER
+# ══════════════════════════════════════════════════════════════════════════════
 
 def _send_to_recipients(recipients: list[dict], subject: str, html_body: str):
     sent, failed = [], []
@@ -317,82 +480,97 @@ def _send_to_recipients(recipients: list[dict], subject: str, html_body: str):
     return sent, failed
 
 
-# ── Main entry point ──────────────────────────────────────────────────────────
+# ══════════════════════════════════════════════════════════════════════════════
+# MAIN ENTRY POINT
+# ══════════════════════════════════════════════════════════════════════════════
 
 def send_unapproved_po_alerts():
     """
     Entry point called by APScheduler every Mon/Wed at 3:00 PM PKT.
-    Reads the MRN file, finds unapproved POs older than APPROVAL_LAG_DAYS,
-    groups by P.O. No., splits by 25 lac threshold, emails accordingly.
-    """
-    as_on = datetime.now().strftime("%d/%m/%Y")
-    today = datetime.now().date()
-    cutoff_date = today - timedelta(days=APPROVAL_LAG_DAYS)  # MRN date must be <= this
 
-    logger.info(f"[unapproved_po_alerts] Job started — {as_on} | cutoff date: {cutoff_date}")
+    1. Parse PO Log → unapproved POs older than APPROVAL_LAG_DAYS
+    2. Parse MRN receipt file → {po_no: total_amount}
+    3. Join: attach total_amount from MRN onto each PO group
+    4. Split by THRESHOLD_PKR → email Waqas or Director
+    """
+    as_on    = datetime.now().strftime("%d/%m/%Y")
+    today    = datetime.now().date()
+    cutoff   = today - timedelta(days=APPROVAL_LAG_DAYS)
+
+    logger.info(f"[unapproved_po_alerts] Job started — {as_on} | cutoff: {cutoff}")
 
     if not EMAIL_ADDRESS or not EMAIL_PASSWORD:
         logger.error("[unapproved_po_alerts] Email credentials not configured. Aborting.")
         return
 
-    filepath = os.path.join(ERP_REPORTS_BASE_PATH, MRN_FILE)
-    if not os.path.exists(filepath):
-        logger.error(f"[unapproved_po_alerts] File not found: {filepath}")
-        return
+    po_log_path = os.path.join(ERP_REPORTS_BASE_PATH, PO_LOG_FILE)
+    mrn_path    = os.path.join(ERP_REPORTS_BASE_PATH, MRN_FILE)
 
-    # ── Parse ──────────────────────────────────────────────────────────────
+    for label, path in [("PO Log", po_log_path), ("MRN file", mrn_path)]:
+        if not os.path.exists(path):
+            logger.error(f"[unapproved_po_alerts] {label} not found: {path}")
+            return
+
+    # ── 1. Parse PO log ───────────────────────────────────────────────────
     try:
-        all_rows = _parse_mrn_file(filepath)
+        po_rows = _parse_po_log(po_log_path, cutoff)
     except Exception as e:
-        logger.error(f"[unapproved_po_alerts] Failed to parse MRN file: {e}")
+        logger.error(f"[unapproved_po_alerts] Failed to parse PO log: {e}")
         return
 
-    if not all_rows:
-        logger.info("[unapproved_po_alerts] No Un-Approved rows found in file.")
+    if not po_rows:
+        logger.info("[unapproved_po_alerts] No stale unapproved PO lines found. Nothing to send.")
         return
 
-    # ── Filter: only rows where date <= cutoff (2+ days old) ──────────────
-    stale_rows = [r for r in all_rows if r["date"] <= cutoff_date]
+    logger.info(f"[unapproved_po_alerts] {len(po_rows)} unapproved PO line(s) from PO log.")
 
-    if not stale_rows:
-        logger.info(f"[unapproved_po_alerts] No unapproved POs older than {APPROVAL_LAG_DAYS} days. Nothing to send.")
-        return
+    # ── 2. Parse MRN receipt file → PO totals ────────────────────────────
+    try:
+        mrn_totals = _parse_mrn_totals(mrn_path)
+    except Exception as e:
+        logger.warning(f"[unapproved_po_alerts] Failed to parse MRN file (amounts will show as 0): {e}")
+        mrn_totals = {}
 
-    logger.info(f"[unapproved_po_alerts] {len(stale_rows)} stale unapproved line items found across POs.")
+    logger.info(f"[unapproved_po_alerts] MRN totals found for {len(mrn_totals)} PO(s).")
 
-    # ── Group by P.O. No. ──────────────────────────────────────────────────
+    # ── 3. Group PO log rows by PO No. ───────────────────────────────────
     po_map: dict[str, dict] = {}
-    for row in stale_rows:
-        key = row["po_no"] or row["mrn_no"]  # fallback to MRN if PO is blank
+    for row in po_rows:
+        key = row["po_no"]
         if key not in po_map:
             po_map[key] = {
-                "po_no":        row["po_no"],
+                "po_no":        key,
                 "supplier":     row["supplier"],
-                "date":         row["date"],       # earliest date in PO
+                "po_date":      row["po_date"],
                 "items":        [],
-                "total_amount": 0.0,
+                "total_amount": mrn_totals.get(key, 0.0),  # from MRN file
             }
         po_map[key]["items"].append(row)
-        po_map[key]["total_amount"] += row["total"]
-        # Keep earliest date as the PO date
-        if row["date"] < po_map[key]["date"]:
-            po_map[key]["date"] = row["date"]
+        # Keep earliest date
+        if row["po_date"] < po_map[key]["po_date"]:
+            po_map[key]["po_date"] = row["po_date"]
+        # Keep supplier if not yet set
+        if not po_map[key]["supplier"] and row["supplier"]:
+            po_map[key]["supplier"] = row["supplier"]
 
-    # Compute days pending per PO
+    # Compute days pending
     for g in po_map.values():
-        g["days_pending"] = (today - g["date"]).days
+        g["days_pending"] = (today - g["po_date"]).days
 
-    # ── Split by threshold ─────────────────────────────────────────────────
+    logger.info(f"[unapproved_po_alerts] {len(po_map)} unique stale unapproved PO(s).")
+
+    # ── 4. Split by threshold ─────────────────────────────────────────────
     waqas_pos    = [g for g in po_map.values() if g["total_amount"] <  THRESHOLD_PKR]
     director_pos = [g for g in po_map.values() if g["total_amount"] >= THRESHOLD_PKR]
 
+    # POs with no MRN amount yet (0.0) — treat as < threshold (goes to Waqas)
     logger.info(
         f"[unapproved_po_alerts] "
         f"Waqas bucket: {len(waqas_pos)} PO(s) | "
         f"Director bucket: {len(director_pos)} PO(s)"
     )
 
-    # ── Send emails ────────────────────────────────────────────────────────
+    # ── 5. Send ───────────────────────────────────────────────────────────
     total_sent = 0
 
     if waqas_pos:
