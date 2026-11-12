@@ -58,6 +58,7 @@ from routes.transcribe_routes import router as transcribe_router
 from jobs.weekly_receivables import send_weekly_receivables_emails
 from jobs.weekly_stock_p3 import send_weekly_stock_p3_email
 from jobs.weekly_stock_p1_qc_reject import send_weekly_stock_p1_qc_reject_email
+from jobs.unapproved_po_alerts import send_unapproved_po_alerts
 
 scheduler = AsyncIOScheduler()
 
@@ -89,6 +90,13 @@ async def lifespan(app):
         id="weekly_stock_p1_qc_reject",
         replace_existing=True,
         misfire_grace_time=3600,
+    )
+    scheduler.add_job(
+    send_unapproved_po_alerts,
+    trigger=CronTrigger(day_of_week="mon,wed", hour=10, minute=0, timezone="UTC"),  # Mon/Wed 3:00 PM PKT
+    id="unapproved_po_alerts",
+    replace_existing=True,
+    misfire_grace_time=3600,
     )
     scheduler.start()
     print("[SERVER] Started")
