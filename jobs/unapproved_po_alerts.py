@@ -3,12 +3,12 @@ jobs/unapproved_po_alerts.py
 
 Scheduled job: every Monday and Wednesday at 3:00 PM PKT (10:00 UTC).
 Reads fin_tlog_receipt_sf_nm_1.xls from the ERP network drive.
-Finds all Un-Approved POs where the MRN date is <= today - 2 days (i.e. sitting
-unapproved for 2+ days — alert fires on day 3 and keeps firing until approved).
+Finds all Un-Approved POs where the MRN date is <= today - 3 days (i.e. sitting
+unapproved for 3+ days — 2-day buffer, alert fires on day 3 and keeps firing until approved).
 
 Groups line items by P.O. No. and sums the Total Amount per PO.
-  - Total < 25,000,000 PKR  → email WAQAS_RECIPIENTS
-  - Total >= 25,000,000 PKR → email DIRECTOR_RECIPIENTS
+  - Total < 2,500,000 PKR  → email WAQAS_RECIPIENTS  (< 25 lac)
+  - Total >= 2,500,000 PKR → email DIRECTOR_RECIPIENTS (>= 25 lac)
 
 Registered in server.py lifespan via AsyncIOScheduler.
 """
@@ -35,20 +35,20 @@ logger = logging.getLogger(__name__)
 # ── Recipients ────────────────────────────────────────────────────────────────
 # TODO: replace with real emails before go-live
 WAQAS_RECIPIENTS = [
-    {"name": "Waqas",        "email": "waqas@printechpackages.com"},       # TODO
+    # {"name": "Waqas",        "email": "waqas@printechpackages.com"},       # TODO
     {"name": "Yusra Faisal", "email": "yusra.faisal@printechpackages.com"},  # testing
 ]
 
 DIRECTOR_RECIPIENTS = [
-    {"name": "Director",     "email": "director@printechpackages.com"},    # TODO
+    # {"name": "Director",     "email": "director@printechpackages.com"},    # TODO
     {"name": "Yusra Faisal", "email": "yusra.faisal@printechpackages.com"},  # testing
 ]
 
 # ── File ──────────────────────────────────────────────────────────────────────
 MRN_FILE = "fin_tlog_receipt_sf_nm_1.xls"
 
-THRESHOLD_PKR = 25_000_000  # 25 lac = 25,000,000
-APPROVAL_LAG_DAYS = 2        # alert if unapproved for more than this many days
+THRESHOLD_PKR = 2_500_000   # 25 lac = 2,500,000 PKR
+APPROVAL_LAG_DAYS = 3        # 2-day buffer; alert fires from day 3 onward
 
 
 # ── Parser ────────────────────────────────────────────────────────────────────
@@ -268,7 +268,7 @@ def _build_email_html(
   <p>Dear <strong>{recipient_name}</strong>,</p>
 
   <p>The following <strong>{len(po_groups)} Purchase Order{"s" if len(po_groups) != 1 else ""}</strong>
-  remain <strong style="color:#c0392b;">Un-Approved</strong> for 2 or more days as on <strong>{as_on}</strong>.
+  remain <strong style="color:#c0392b;">Un-Approved</strong> for 3 or more days as on <strong>{as_on}</strong>.
   Kindly review and approve at your earliest.</p>
 
   {po_blocks}
