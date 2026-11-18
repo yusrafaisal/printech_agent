@@ -349,14 +349,15 @@ def _build_email_html(recipient_name: str, po_groups: list[dict], as_on: str) ->
         item_rows = ""
         for it in g["items"]:
             first = True
+            rs = len(it["mrn_rows"])  # rowspan value — computed outside f-string
             for mrn in it["mrn_rows"]:
                 # Item Code, Item Name, PO Qty, PO KGS, Bal Qty only on first MRN row of item
                 if first:
-                    item_code_cell = f'<td style="padding:5px 8px;border:1px solid #ddd;" rowspan="{len(it[\'mrn_rows\'])}">{it["item_code"]}</td>'
-                    item_name_cell = f'<td style="padding:5px 8px;border:1px solid #ddd;" rowspan="{len(it[\'mrn_rows\'])}">{it["item_desc"]}</td>'
-                    po_qty_cell    = f'<td style="padding:5px 8px;border:1px solid #ddd;text-align:right;" rowspan="{len(it[\'mrn_rows\'])}">{_fmtf(it["po_qty"])} {it["unit"]}</td>'
-                    po_kgs_cell    = f'<td style="padding:5px 8px;border:1px solid #ddd;text-align:right;" rowspan="{len(it[\'mrn_rows\'])}">{_fmtf(it["po_kgs"])}</td>'
-                    bal_qty_cell   = f'<td style="padding:5px 8px;border:1px solid #ddd;text-align:right;" rowspan="{len(it[\'mrn_rows\'])}">{_fmtf(it["bal_qty"])}</td>'
+                    item_code_cell = f'<td style="padding:5px 8px;border:1px solid #ddd;" rowspan="{rs}">{it["item_code"]}</td>'
+                    item_name_cell = f'<td style="padding:5px 8px;border:1px solid #ddd;" rowspan="{rs}">{it["item_desc"]}</td>'
+                    po_qty_cell    = f'<td style="padding:5px 8px;border:1px solid #ddd;text-align:right;" rowspan="{rs}">{_fmtf(it["po_qty"])} {it["unit"]}</td>'
+                    po_kgs_cell    = f'<td style="padding:5px 8px;border:1px solid #ddd;text-align:right;" rowspan="{rs}">{_fmtf(it["po_kgs"])}</td>'
+                    bal_qty_cell   = f'<td style="padding:5px 8px;border:1px solid #ddd;text-align:right;" rowspan="{rs}">{_fmtf(it["bal_qty"])}</td>'
                     first = False
                 else:
                     item_code_cell = item_name_cell = po_qty_cell = po_kgs_cell = bal_qty_cell = ""
