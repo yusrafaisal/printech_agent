@@ -3,21 +3,25 @@ jobs/unapproved_po_alerts.py
 
 Scheduled job: every Monday and Wednesday at 3:00 PM PKT (10:00 UTC).
 
-Base: fin_tlog_receipt_sf_nm_1.xls (MRN Listing, Un-Approved section)
-  - MRN date used for 3-day cutoff rule
-  - Columns: Date, MRN No., Supplier, PO No., DC No., Item Code, Item Name,
-             PO Type, Quantity, Unit, Rate, Amount, Other, NET, GST, Total
+Logic:
+  Base: fin_tlog_po_sf_1.xls (PO Log)
+    - Source of PO Date (for 3-day cutoff), PO Qty, PO KGS, Bal Qty, App Status
+    - Only Un-Approved rows whose PO date <= today - 3 days
 
-Enriched with: fin_tlog_po_sf_1.xls (Purchase Order Log)
-  - Joined on PO No. + Item Code
-  - Adds: PO Qty, PO KGS, Bal. Qty
+  Enriched with: fin_tlog_receipt_sf_nm_1.xls (MRN Listing, Un-Approved only)
+    - Joined on (PO No, Item Code)
+    - Each PO+Item can have MULTIPLE MRN rows (partial receipts) — all shown
 
-Threshold split on Total Amount per PO No. (summed from MRN Total column):
-  < 2,500,000 PKR  (< 25 lac)  → WAQAS_RECIPIENTS
-  >= 2,500,000 PKR (>= 25 lac) → DIRECTOR_RECIPIENTS
+  Email structure: one block per PO No.
+    - Each row = one MRN receipt line
+    - Columns: Item Code | Item Name | PO Qty | PO KGS | MRN No. | MRN Date | MRN Qty | Bal Qty | Rate | MRN Total
+    - PO Qty, PO KGS, Bal Qty repeated from PO log on every MRN row of that item
 
-Fires every Mon/Wed until PO disappears from the Un-Approved section.
-Registered in server.py lifespan via AsyncIOScheduler.
+  Threshold (per PO): sum of (PO Qty × Rate) across all items in PO log
+    < 2,500,000 PKR  → WAQAS_RECIPIENTS
+    >= 2,500,000 PKR → DIRECTOR_RECIPIENTS
+
+  Fires every Mon/Wed until PO disappears from Un-Approved in PO log.
 """
 
 import logging
@@ -41,61 +45,62 @@ logger = logging.getLogger(__name__)
 
 # ── Recipients ────────────────────────────────────────────────────────────────
 WAQAS_RECIPIENTS = [
-    # {"name": "Waqas",        "email": "waqas@printechpackages.com"},        # TODO
+    {"name": "Waqas",        "email": "waqas@printechpackages.com"},        # TODO
     {"name": "Yusra Faisal", "email": "yusra.faisal@printechpackages.com"}, # testing
 ]
 
 DIRECTOR_RECIPIENTS = [
-    # {"name": "Director",     "email": "director@printechpackages.com"},     # TODO
+    {"name": "Director",     "email": "director@printechpackages.com"},     # TODO
     {"name": "Yusra Faisal", "email": "yusra.faisal@printechpackages.com"}, # testing
 ]
 
-MRN_FILE     = "fin_tlog_receipt_sf_nm_1.xls"
-PO_LOG_FILE  = "fin_tlog_po_sf_1.xls"
+MRN_FILE          = "fin_tlog_receipt_sf_nm_1.xls"
+PO_LOG_FILE       = "fin_tlog_po_sf_1.xls"
+THRESHOLD_PKR     = 2_500_000   # 25 lac — based on PO value (PO Qty × Rate)
+APPROVAL_LAG_DAYS = 3           # 2-day buffer; fires from day 3 onward
 
-THRESHOLD_PKR     = 2_500_000  # 25 lac
-APPROVAL_LAG_DAYS = 3          # 2-day buffer; fires from day 3 onward
+
+# ── Normalise Excel numeric strings ──────────────────────────────────────────
+def _norm(val: str) -> str:
+    """'26110001.0' → '26110001',  '002023422.0' → '2023422' won't happen
+    because item codes have leading zeros stored as text in Excel.
+    We only strip the .0 float suffix where present."""
+    if not val:
+        return val
+    try:
+        f = float(val)
+        if f == int(f):
+            return str(int(f))
+    except Exception:
+        pass
+    return val
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# PARSER 1 — MRN Listing  (base file)
+# PARSER 1 — PO Log  (fin_tlog_po_sf_1.xls)
 # ══════════════════════════════════════════════════════════════════════════════
 #
-# Fixed column positions (0-indexed) from screenshot of receipt file:
-#   Col 0  = Date          (blank on P.V. rows)
-#   Col 1  = MRN No.       (blank on P.V. rows)
-#   Col 2  = (blank/merge)
-#   Col 3  = Supplier
-#   Col 4  = P.O. No.
-#   Col 5  = D.C. No.
-#   Col 6  = Item Code
-#   Col 7  = Item Named
-#   Col 8  = PO Type
-#   Col 9  = Quantity
-#   Col 10 = Unit
-#   Col 11 = Rate
-#   Col 12 = Amount
-#   Col 13 = Other Amount
-#   Col 14 = NET Amount
-#   Col 15 = GST Amount
-#   Col 16 = Total Amount   ← threshold source
+# Column layout (0-indexed, confirmed from screenshot):
+#   0  Date        1  PO No.      2  Item Code    3  Item Desc
+#   4  Sch. Date   5  Days        6  Rate         7  P.O. Qty
+#   8  P.O. KGS    9  Unit       10  MRN Qty      11 MRN KGS
+#  12  Bal. Qty   13  App Status 14  Remarks
+#
+# Returns list of dicts — one per Un-Approved item line, PO date <= cutoff.
+# Also returns po_value_map: { po_no: sum(po_qty * rate) } for threshold.
 
-def _parse_mrn(filepath: str, cutoff_date) -> list[dict]:
-    """
-    Returns one dict per Un-Approved MRN line where MRN date <= cutoff_date.
-    Skips P.V. No. rows, Document Total rows, store-header rows.
-    """
+def _parse_po_log(filepath: str, cutoff_date):
     df = pd.read_excel(filepath, engine="xlrd", header=None)
 
-    # Find header row: has "Supplier" and "P.O. No." in it
+    # Find header row
     header_row_idx = None
     for i, row in df.iterrows():
         vals = [str(v).strip().lower() for v in row if pd.notna(v)]
-        if "supplier" in vals and any("p.o" in v for v in vals):
+        if "date" in vals and any("app" in v for v in vals):
             header_row_idx = i
             break
     if header_row_idx is None:
-        raise ValueError("[mrn] Could not find header row")
+        raise ValueError("[po_log] Header row not found")
 
     def _sv(row, col):
         try:
@@ -113,133 +118,111 @@ def _parse_mrn(filepath: str, cutoff_date) -> list[dict]:
             return 0.0
 
     rows = []
-    in_unapproved = False
-    current_mrn_no   = ""
+    po_value_map: dict[str, float] = {}   # po_no → sum(po_qty * rate)
+    current_po_no   = ""
+    current_po_date = None
     current_supplier = ""
-    current_date     = None
 
     for i, row in df.iterrows():
         if i <= header_row_idx:
             continue
 
-        row_vals = [_sv(row, c) for c in range(min(len(row), 22))]
-        row_text = " ".join(row_vals)
+        row_text = " ".join(_sv(row, c) for c in range(min(len(row), 16)))
 
-        # ── Section detection ─────────────────────────────────────────────
-        nonempty = [v for v in row_vals if v]
-        if len(nonempty) <= 2:
-            joined = " ".join(nonempty).lower()
-            if "un-approved" in joined:
-                in_unapproved = True
-                continue
-            if in_unapproved and joined in ("approved", "posted"):
-                in_unapproved = False
-                continue
-
-        if not in_unapproved:
+        # Skip DOC Total rows
+        if "doc." in row_text.lower() and "total" in row_text.lower():
             continue
 
-        # ── Skip junk rows ────────────────────────────────────────────────
-        if "p.v" in _sv(row, 0).lower():
-            continue
-        if "document total" in row_text.lower():
-            continue
-        if "no. of pallets" in row_text.lower():
+        # Supplier/group header: pattern like "010200030143 - RESIN UNIT" in col 1
+        # These rows have very few non-empty cells
+        nonempty_count = sum(1 for c in range(min(len(row), 16)) if _sv(row, c))
+        if nonempty_count <= 2:
+            cell_b = _sv(row, 1)
+            if " - " in cell_b:
+                current_supplier = cell_b.split(" - ", 1)[1].strip()
             continue
 
-        # ── Date: col 0 ───────────────────────────────────────────────────
-        date_val = row.iloc[0] if len(row) > 0 else None
-        if pd.notna(date_val):
-            try:
-                if hasattr(date_val, "date"):
-                    current_date = date_val.date()
-                else:
-                    current_date = pd.to_datetime(str(date_val), dayfirst=True).date()
-                raw_mrn = _sv(row, 1)
+        # Update current PO No. when col 1 has a numeric value
+        po_val = _norm(_sv(row, 1))
+        if po_val and po_val.isdigit():
+            current_po_no = po_val
+            # Read PO date from col 0
+            date_val = row.iloc[0] if len(row) > 0 else None
+            if pd.notna(date_val):
                 try:
-                    current_mrn_no = str(int(float(raw_mrn))) if raw_mrn else ""
+                    if hasattr(date_val, "date"):
+                        current_po_date = date_val.date()
+                    else:
+                        current_po_date = pd.to_datetime(
+                            str(date_val), dayfirst=True
+                        ).date()
                 except Exception:
-                    current_mrn_no = raw_mrn
-                current_supplier = _sv(row, 3)
-            except Exception:
-                pass  # not a date cell, carry forward
+                    current_po_date = None
 
-        if current_date is None:
+        if not current_po_no or current_po_date is None:
             continue
 
-        # Apply 3-day cutoff on MRN date
-        if current_date > cutoff_date:
-            continue
+        # Accumulate PO value for ALL POs (for threshold), regardless of cutoff
+        item_code_raw = _sv(row, 2)
+        item_code = _norm(item_code_raw)
+        if item_code:
+            po_qty = _fv(row, 7)
+            rate   = _fv(row, 6)
+            po_value_map[current_po_no] = (
+                po_value_map.get(current_po_no, 0.0) + po_qty * rate
+            )
 
-        # Must have PO No. and Item Code — normalise Excel float strings
-        raw_po   = _sv(row, 4)
-        raw_item = _sv(row, 6)
-        try:
-            po_no = str(int(float(raw_po))) if raw_po else ""
-        except Exception:
-            po_no = raw_po
-        try:
-            item_code = str(int(float(raw_item))) if raw_item else ""
-        except Exception:
-            item_code = raw_item
-        if not po_no or not item_code:
+        # For stale unapproved rows only
+        app_status = _sv(row, 13)
+        if "un-approved" not in app_status.lower():
+            continue
+        if current_po_date > cutoff_date:
+            continue
+        if not item_code:
             continue
 
         rows.append({
-            "mrn_date":   current_date,
-            "mrn_no":     current_mrn_no,
-            "supplier":   current_supplier,
-            "po_no":      po_no,
-            "dc_no":      _sv(row, 5),
-            "item_code":  item_code,
-            "item_name":  _sv(row, 7),
-            "quantity":   _fv(row, 9),
-            "unit":       _sv(row, 10),
-            "rate":       _fv(row, 11),
-            "total":      _fv(row, 16),
-            # enrichment placeholders
-            "po_qty":     None,
-            "po_kgs":     None,
-            "bal_qty":    None,
+            "po_no":       current_po_no,
+            "po_date":     current_po_date,
+            "supplier":    current_supplier,
+            "item_code":   item_code,
+            "item_desc":   _sv(row, 3),
+            "rate":        _fv(row, 6),
+            "po_qty":      _fv(row, 7),
+            "po_kgs":      _fv(row, 8),
+            "unit":        _sv(row, 9),
+            "mrn_qty_po":  _fv(row, 10),   # MRN Qty from PO log (for reference)
+            "bal_qty":     _fv(row, 12),
         })
 
-    return rows
+    return rows, po_value_map
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# PARSER 2 — PO Log  (enrichment source)
+# PARSER 2 — MRN Listing  (fin_tlog_receipt_sf_nm_1.xls)
 # ══════════════════════════════════════════════════════════════════════════════
 #
-# Fixed column positions (0-indexed) from screenshot of PO log:
-#   Col 0  = Date
-#   Col 1  = PO. No.
-#   Col 2  = Item Code
-#   Col 3  = Item Description
-#   Col 6  = Rate
-#   Col 7  = P.O. Qty
-#   Col 8  = P.O. KGS
-#   Col 9  = Unit
-#   Col 10 = MRN. Qty.
-#   Col 11 = MRN. KGS
-#   Col 12 = Bal. Qty.
-#   Col 13 = App. Status
+# Column layout (0-indexed, confirmed from screenshot):
+#   0  Date    1  MRN No.    2  (blank)    3  Supplier
+#   4  PO No.  5  DC No.     6  Item Code  7  Item Name
+#   8  PO Type 9  Quantity  10  Unit      11  Rate
+#  12  Amount 13  Other     14  NET       15  GST    16  Total
+#
+# Returns: { (po_no, item_code): [ {mrn_no, mrn_date, mrn_qty, unit, total}, ... ] }
+# Multiple MRN rows per (po_no, item_code) are ALL kept.
 
-def _parse_po_log_lookup(filepath: str) -> dict[tuple, dict]:
-    """
-    Returns { (po_no, item_code): { po_qty, po_kgs, bal_qty } }
-    for ALL rows (approved + unapproved) so we can enrich the MRN base.
-    """
+def _parse_mrn(filepath: str) -> dict[tuple, list]:
     df = pd.read_excel(filepath, engine="xlrd", header=None)
 
     # Find header row
     header_row_idx = None
     for i, row in df.iterrows():
         vals = [str(v).strip().lower() for v in row if pd.notna(v)]
-        if "date" in vals and any("app" in v for v in vals):
+        if "supplier" in vals and any("p.o" in v for v in vals):
             header_row_idx = i
             break
     if header_row_idx is None:
-        raise ValueError("[po_log] Could not find header row")
+        raise ValueError("[mrn] Header row not found")
 
     def _sv(row, col):
         try:
@@ -256,52 +239,78 @@ def _parse_po_log_lookup(filepath: str) -> dict[tuple, dict]:
         except Exception:
             return 0.0
 
-    lookup: dict[tuple, dict] = {}
-    current_po_no = ""
+    result: dict[tuple, list] = {}
+    in_unapproved    = False
+    current_mrn_no   = ""
+    current_supplier = ""
+    current_date     = None
 
     for i, row in df.iterrows():
         if i <= header_row_idx:
             continue
 
-        row_text = " ".join(_sv(row, c) for c in range(min(len(row), 16)))
+        row_vals = [_sv(row, c) for c in range(min(len(row), 22))]
+        row_text = " ".join(row_vals)
 
-        # Skip totals
-        if "doc." in row_text.lower() and "total" in row_text.lower():
+        # Section detection
+        nonempty = [v for v in row_vals if v]
+        if len(nonempty) <= 2:
+            joined = " ".join(nonempty).lower()
+            if "un-approved" in joined:
+                in_unapproved = True
+                continue
+            if in_unapproved and joined in ("approved", "posted"):
+                in_unapproved = False
+                continue
+
+        if not in_unapproved:
             continue
 
-        # Track current PO No. from col 1 when it appears
-        # Excel stores numbers as floats so "26110001" comes in as "26110001.0"
-        po_val = _sv(row, 1)
-        if po_val:
-            # Normalise: strip trailing .0 so "26110001.0" → "26110001"
+        # Skip junk rows
+        if "p.v" in _sv(row, 0).lower():
+            continue
+        if "document total" in row_text.lower():
+            continue
+        if "no. of pallets" in row_text.lower():
+            continue
+
+        # Date in col 0 → new MRN block
+        date_val = row.iloc[0] if len(row) > 0 else None
+        if pd.notna(date_val):
             try:
-                po_val_norm = str(int(float(po_val)))
+                if hasattr(date_val, "date"):
+                    current_date = date_val.date()
+                else:
+                    current_date = pd.to_datetime(
+                        str(date_val), dayfirst=True
+                    ).date()
+                current_mrn_no   = _norm(_sv(row, 1))
+                current_supplier = _sv(row, 3)
             except Exception:
-                po_val_norm = po_val
-            # Only update if it looks like a PO number (all digits)
-            if po_val_norm.isdigit():
-                current_po_no = po_val_norm
+                pass
 
-        # Normalise item code the same way
-        raw_item = _sv(row, 2)
-        try:
-            item_code = str(int(float(raw_item))) if raw_item else ""
-        except Exception:
-            item_code = raw_item
-
-        if not item_code or not current_po_no:
+        if current_date is None:
             continue
 
-        key = (current_po_no, item_code)
-        # First occurrence wins (should be unique)
-        if key not in lookup:
-            lookup[key] = {
-                "po_qty": _fv(row, 7),
-                "po_kgs": _fv(row, 8),
-                "bal_qty": _fv(row, 12),
-            }
+        po_no     = _norm(_sv(row, 4))
+        item_code = _norm(_sv(row, 6))
+        if not po_no or not item_code:
+            continue
 
-    return lookup
+        key = (po_no, item_code)
+        if key not in result:
+            result[key] = []
+
+        result[key].append({
+            "mrn_no":   current_mrn_no,
+            "mrn_date": current_date,
+            "mrn_qty":  _fv(row, 9),
+            "unit":     _sv(row, 10),
+            "rate":     _fv(row, 11),
+            "total":    _fv(row, 16),
+        })
+
+    return result
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -309,10 +318,18 @@ def _parse_po_log_lookup(filepath: str) -> dict[tuple, dict]:
 # ══════════════════════════════════════════════════════════════════════════════
 
 def _fmt(n) -> str:
-    if n is None:
-        return "—"
+    if n is None: return "—"
     try:
         return f"{int(round(float(n))):,}"
+    except Exception:
+        return "—"
+
+def _fmtf(n) -> str:
+    """Format with 2 decimals for quantities."""
+    if n is None: return "—"
+    try:
+        v = float(n)
+        return f"{v:,.2f}".rstrip("0").rstrip(".")
     except Exception:
         return "—"
 
@@ -320,29 +337,43 @@ def _fmt(n) -> str:
 def _build_email_html(recipient_name: str, po_groups: list[dict], as_on: str) -> str:
     """
     po_groups: one dict per PO No.:
-      { po_no, supplier, earliest_date, days_pending, total_amount, items:[...] }
-    Each item is a raw MRN row dict (with po_qty/po_kgs/bal_qty enriched).
+      { po_no, supplier, po_date, days_pending, po_value, items }
+    items: list of item dicts:
+      { item_code, item_desc, po_qty, po_kgs, bal_qty, rate, unit,
+        mrn_rows: [{mrn_no, mrn_date, mrn_qty, unit, total}, ...] }
     """
-    grand_total = sum(g["total_amount"] for g in po_groups)
+    grand_po_value = sum(g["po_value"] for g in po_groups)
     po_blocks = ""
 
     for g in po_groups:
         item_rows = ""
         for it in g["items"]:
-            item_rows += f"""
-            <tr>
-              <td style="padding:5px 8px;border:1px solid #ddd;">{it["mrn_no"]}</td>
-              <td style="padding:5px 8px;border:1px solid #ddd;">{it["mrn_date"].strftime("%d/%m/%Y")}</td>
-              <td style="padding:5px 8px;border:1px solid #ddd;">{it["dc_no"] or "—"}</td>
-              <td style="padding:5px 8px;border:1px solid #ddd;">{it["item_code"]}</td>
-              <td style="padding:5px 8px;border:1px solid #ddd;">{it["item_name"]}</td>
-              <td style="padding:5px 8px;border:1px solid #ddd;text-align:right;">{_fmt(it["quantity"])} {it["unit"]}</td>
-              <td style="padding:5px 8px;border:1px solid #ddd;text-align:right;">{_fmt(it["po_qty"])}</td>
-              <td style="padding:5px 8px;border:1px solid #ddd;text-align:right;">{_fmt(it["po_kgs"])}</td>
-              <td style="padding:5px 8px;border:1px solid #ddd;text-align:right;">{_fmt(it["bal_qty"])}</td>
-              <td style="padding:5px 8px;border:1px solid #ddd;text-align:right;">{_fmt(it["rate"])}</td>
-              <td style="padding:5px 8px;border:1px solid #ddd;text-align:right;font-weight:bold;">PKR {_fmt(it["total"])}</td>
-            </tr>"""
+            first = True
+            for mrn in it["mrn_rows"]:
+                # Item Code, Item Name, PO Qty, PO KGS, Bal Qty only on first MRN row of item
+                if first:
+                    item_code_cell = f'<td style="padding:5px 8px;border:1px solid #ddd;" rowspan="{len(it[\'mrn_rows\'])}">{it["item_code"]}</td>'
+                    item_name_cell = f'<td style="padding:5px 8px;border:1px solid #ddd;" rowspan="{len(it[\'mrn_rows\'])}">{it["item_desc"]}</td>'
+                    po_qty_cell    = f'<td style="padding:5px 8px;border:1px solid #ddd;text-align:right;" rowspan="{len(it[\'mrn_rows\'])}">{_fmtf(it["po_qty"])} {it["unit"]}</td>'
+                    po_kgs_cell    = f'<td style="padding:5px 8px;border:1px solid #ddd;text-align:right;" rowspan="{len(it[\'mrn_rows\'])}">{_fmtf(it["po_kgs"])}</td>'
+                    bal_qty_cell   = f'<td style="padding:5px 8px;border:1px solid #ddd;text-align:right;" rowspan="{len(it[\'mrn_rows\'])}">{_fmtf(it["bal_qty"])}</td>'
+                    first = False
+                else:
+                    item_code_cell = item_name_cell = po_qty_cell = po_kgs_cell = bal_qty_cell = ""
+
+                item_rows += f"""
+                <tr>
+                  {item_code_cell}
+                  {item_name_cell}
+                  {po_qty_cell}
+                  {po_kgs_cell}
+                  {bal_qty_cell}
+                  <td style="padding:5px 8px;border:1px solid #ddd;">{mrn["mrn_no"]}</td>
+                  <td style="padding:5px 8px;border:1px solid #ddd;">{mrn["mrn_date"].strftime("%d/%m/%Y")}</td>
+                  <td style="padding:5px 8px;border:1px solid #ddd;text-align:right;">{_fmtf(mrn["mrn_qty"])} {mrn["unit"]}</td>
+                  <td style="padding:5px 8px;border:1px solid #ddd;text-align:right;">{_fmt(mrn["rate"])}</td>
+                  <td style="padding:5px 8px;border:1px solid #ddd;text-align:right;font-weight:bold;">PKR {_fmt(mrn["total"])}</td>
+                </tr>"""
 
         days_color = "#c0392b" if g["days_pending"] >= 5 else "#e67e22"
 
@@ -353,28 +384,27 @@ def _build_email_html(recipient_name: str, po_groups: list[dict], as_on: str) ->
               <td style="font-size:13px;">
                 <strong>P.O. No.:</strong> {g["po_no"]} &nbsp;|&nbsp;
                 <strong>Supplier:</strong> {g["supplier"] or "—"} &nbsp;|&nbsp;
-                <strong>MRN Date:</strong> {g["earliest_date"].strftime("%d/%m/%Y")} &nbsp;|&nbsp;
+                <strong>PO Date:</strong> {g["po_date"].strftime("%d/%m/%Y")} &nbsp;|&nbsp;
                 <strong style="color:{days_color};">
                   Pending: {g["days_pending"]} day{"s" if g["days_pending"] != 1 else ""}
                 </strong>
               </td>
               <td style="text-align:right;font-size:13px;">
-                <strong>PO Total: PKR {_fmt(g["total_amount"])}</strong>
+                <strong>PO Value: PKR {_fmt(g["po_value"])}</strong>
               </td>
             </tr>
           </table>
           <table style="border-collapse:collapse;width:100%;font-size:12px;">
             <thead>
               <tr style="background-color:#1F3166;color:#fff;">
-                <th style="padding:6px 8px;border:1px solid #ccc;text-align:left;">MRN No.</th>
-                <th style="padding:6px 8px;border:1px solid #ccc;text-align:left;">Date</th>
-                <th style="padding:6px 8px;border:1px solid #ccc;text-align:left;">DC No.</th>
                 <th style="padding:6px 8px;border:1px solid #ccc;text-align:left;">Item Code</th>
                 <th style="padding:6px 8px;border:1px solid #ccc;text-align:left;">Item Name</th>
-                <th style="padding:6px 8px;border:1px solid #ccc;text-align:right;">MRN Qty</th>
                 <th style="padding:6px 8px;border:1px solid #ccc;text-align:right;">PO Qty</th>
                 <th style="padding:6px 8px;border:1px solid #ccc;text-align:right;">PO KGS</th>
                 <th style="padding:6px 8px;border:1px solid #ccc;text-align:right;">Bal. Qty</th>
+                <th style="padding:6px 8px;border:1px solid #ccc;text-align:left;">MRN No.</th>
+                <th style="padding:6px 8px;border:1px solid #ccc;text-align:left;">MRN Date</th>
+                <th style="padding:6px 8px;border:1px solid #ccc;text-align:right;">MRN Qty</th>
                 <th style="padding:6px 8px;border:1px solid #ccc;text-align:right;">Rate</th>
                 <th style="padding:6px 8px;border:1px solid #ccc;text-align:right;">Total (PKR)</th>
               </tr>
@@ -399,7 +429,7 @@ def _build_email_html(recipient_name: str, po_groups: list[dict], as_on: str) ->
   <table style="width:100%;border-top:2px solid #1F3166;padding-top:8px;margin-top:4px;">
     <tr>
       <td style="font-size:14px;font-weight:bold;text-align:right;">
-        Grand Total (All Pending POs): PKR {_fmt(grand_total)}
+        Grand Total PO Value: PKR {_fmt(grand_po_value)}
       </td>
     </tr>
   </table>
@@ -448,11 +478,11 @@ def send_unapproved_po_alerts():
     """
     Entry point called by APScheduler every Mon/Wed at 3:00 PM PKT.
 
-    1. Parse MRN listing → stale Un-Approved lines (MRN date >= 3 days ago)
-    2. Parse PO log → lookup { (po_no, item_code): {po_qty, po_kgs, bal_qty} }
-    3. Enrich MRN rows with PO columns
-    4. Group by PO No., sum Total from MRN for threshold
-    5. Split < 25 lac → Waqas, >= 25 lac → Director
+    1. Parse PO log → stale Un-Approved items (PO date >= 3 days ago)
+                   → po_value_map {po_no: PO Qty × Rate} for threshold
+    2. Parse MRN listing → {(po_no, item_code): [mrn_rows...]}
+    3. Build po_groups: one per PO, items with all their MRN receipts attached
+    4. Split on po_value < 25 lac → Waqas, >= 25 lac → Director
     """
     as_on  = datetime.now().strftime("%d/%m/%Y")
     today  = datetime.now().date()
@@ -464,78 +494,95 @@ def send_unapproved_po_alerts():
         logger.error("[unapproved_po_alerts] Email credentials not configured. Aborting.")
         return
 
-    mrn_path    = os.path.join(ERP_REPORTS_BASE_PATH, MRN_FILE)
     po_log_path = os.path.join(ERP_REPORTS_BASE_PATH, PO_LOG_FILE)
+    mrn_path    = os.path.join(ERP_REPORTS_BASE_PATH, MRN_FILE)
 
-    for label, path in [("MRN file", mrn_path), ("PO Log", po_log_path)]:
+    for label, path in [("PO Log", po_log_path), ("MRN file", mrn_path)]:
         if not os.path.exists(path):
             logger.error(f"[unapproved_po_alerts] {label} not found: {path}")
             return
 
-    # ── 1. Parse MRN base ─────────────────────────────────────────────────
+    # ── 1. PO Log ─────────────────────────────────────────────────────────
     try:
-        mrn_rows = _parse_mrn(mrn_path, cutoff)
+        po_rows, po_value_map = _parse_po_log(po_log_path, cutoff)
     except Exception as e:
-        logger.error(f"[unapproved_po_alerts] Failed to parse MRN file: {e}")
+        logger.error(f"[unapproved_po_alerts] Failed to parse PO log: {e}")
         return
 
-    if not mrn_rows:
-        logger.info("[unapproved_po_alerts] No stale unapproved MRN rows found. Nothing to send.")
+    if not po_rows:
+        logger.info("[unapproved_po_alerts] No stale unapproved PO lines. Nothing to send.")
         return
 
-    logger.info(f"[unapproved_po_alerts] {len(mrn_rows)} stale MRN line(s) found.")
+    logger.info(f"[unapproved_po_alerts] {len(po_rows)} stale unapproved item line(s) from PO log.")
 
-    # ── 2. Parse PO log for enrichment ───────────────────────────────────
+    # ── 2. MRN Listing ────────────────────────────────────────────────────
     try:
-        po_lookup = _parse_po_log_lookup(po_log_path)
+        mrn_lookup = _parse_mrn(mrn_path)
     except Exception as e:
-        logger.warning(f"[unapproved_po_alerts] Failed to parse PO log (PO Qty/KGS/Bal will be —): {e}")
-        po_lookup = {}
+        logger.warning(f"[unapproved_po_alerts] Failed to parse MRN file (MRN columns will be empty): {e}")
+        mrn_lookup = {}
 
-    logger.info(f"[unapproved_po_alerts] PO log lookup loaded: {len(po_lookup)} (PO, item) keys.")
+    logger.info(f"[unapproved_po_alerts] MRN lookup: {len(mrn_lookup)} (PO, item) keys.")
 
-    # ── 3. Enrich MRN rows ────────────────────────────────────────────────
-    for row in mrn_rows:
-        key = (row["po_no"], row["item_code"])
-        enrich = po_lookup.get(key, {})
-        row["po_qty"]  = enrich.get("po_qty")
-        row["po_kgs"]  = enrich.get("po_kgs")
-        row["bal_qty"] = enrich.get("bal_qty")
-
-    # ── 4. Group by PO No. ────────────────────────────────────────────────
+    # ── 3. Build PO groups ────────────────────────────────────────────────
     po_map: dict[str, dict] = {}
-    for row in mrn_rows:
-        key = row["po_no"]
-        if key not in po_map:
-            po_map[key] = {
-                "po_no":        key,
-                "supplier":     row["supplier"],
-                "earliest_date": row["mrn_date"],
-                "total_amount": 0.0,
-                "items":        [],
+
+    for row in po_rows:
+        pno = row["po_no"]
+        if pno not in po_map:
+            po_map[pno] = {
+                "po_no":       pno,
+                "supplier":    row["supplier"],
+                "po_date":     row["po_date"],
+                "po_value":    po_value_map.get(pno, 0.0),
+                "items":       [],
             }
-        po_map[key]["items"].append(row)
-        po_map[key]["total_amount"] += row["total"]
-        if row["mrn_date"] < po_map[key]["earliest_date"]:
-            po_map[key]["earliest_date"] = row["mrn_date"]
-        if not po_map[key]["supplier"] and row["supplier"]:
-            po_map[key]["supplier"] = row["supplier"]
+        # Keep earliest date, prefer non-empty supplier
+        if row["po_date"] < po_map[pno]["po_date"]:
+            po_map[pno]["po_date"] = row["po_date"]
+        if not po_map[pno]["supplier"] and row["supplier"]:
+            po_map[pno]["supplier"] = row["supplier"]
+
+        key = (pno, row["item_code"])
+        mrn_rows = mrn_lookup.get(key, [])
+
+        # If no MRN rows yet for this item, show a placeholder so the item still appears
+        if not mrn_rows:
+            mrn_rows = [{
+                "mrn_no":   "—",
+                "mrn_date": row["po_date"],
+                "mrn_qty":  0.0,
+                "unit":     row["unit"],
+                "rate":     row["rate"],
+                "total":    0.0,
+            }]
+
+        po_map[pno]["items"].append({
+            "item_code": row["item_code"],
+            "item_desc": row["item_desc"],
+            "po_qty":    row["po_qty"],
+            "po_kgs":    row["po_kgs"],
+            "bal_qty":   row["bal_qty"],
+            "unit":      row["unit"],
+            "rate":      row["rate"],
+            "mrn_rows":  mrn_rows,
+        })
 
     for g in po_map.values():
-        g["days_pending"] = (today - g["earliest_date"]).days
+        g["days_pending"] = (today - g["po_date"]).days
 
     logger.info(f"[unapproved_po_alerts] {len(po_map)} unique PO(s) to alert on.")
 
-    # ── 5. Split and send ─────────────────────────────────────────────────
-    waqas_pos    = [g for g in po_map.values() if g["total_amount"] <  THRESHOLD_PKR]
-    director_pos = [g for g in po_map.values() if g["total_amount"] >= THRESHOLD_PKR]
+    # ── 4. Split by threshold (PO value) ─────────────────────────────────
+    waqas_pos    = [g for g in po_map.values() if g["po_value"] <  THRESHOLD_PKR]
+    director_pos = [g for g in po_map.values() if g["po_value"] >= THRESHOLD_PKR]
 
     logger.info(
         f"[unapproved_po_alerts] "
-        f"Waqas bucket: {len(waqas_pos)} PO(s) | "
-        f"Director bucket: {len(director_pos)} PO(s)"
+        f"Waqas bucket: {len(waqas_pos)} | Director bucket: {len(director_pos)}"
     )
 
+    # ── 5. Send ───────────────────────────────────────────────────────────
     total_sent = 0
 
     if waqas_pos:
