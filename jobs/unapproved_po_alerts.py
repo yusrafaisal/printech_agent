@@ -45,12 +45,14 @@ logger = logging.getLogger(__name__)
 
 # ── Recipients ────────────────────────────────────────────────────────────────
 WAQAS_RECIPIENTS = [
-    {"name": "Waqas",        "email": "waqas@printechpackages.com"},        # TODO
+    # {"name": "Waqas",        "email": "waqas@printechpackages.com"},        # TODO
+    {"name": "Basit Shakeel", "email": "erp.support@printechpackages.com"},
     {"name": "Yusra Faisal", "email": "yusra.faisal@printechpackages.com"}, # testing
 ]
 
 DIRECTOR_RECIPIENTS = [
-    {"name": "Director",     "email": "director@printechpackages.com"},     # TODO
+    # {"name": "Director",     "email": "director@printechpackages.com"},     # TODO
+    {"name": "Basit Shakeel", "email": "erp.support@printechpackages.com"},
     {"name": "Yusra Faisal", "email": "yusra.faisal@printechpackages.com"}, # testing
 ]
 
