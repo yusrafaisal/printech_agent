@@ -133,13 +133,17 @@ def _parse_po_log(filepath: str, cutoff_date):
         if "doc." in row_text.lower() and "total" in row_text.lower():
             continue
 
-        # Supplier/group header: pattern like "010200030143 - RESIN UNIT" in col 1
+        # Supplier/group header: pattern like "010200030143 - RESIN UNIT"
+        # Can appear in col 0 or col 1 depending on the report layout
         # These rows have very few non-empty cells
         nonempty_count = sum(1 for c in range(min(len(row), 16)) if _sv(row, c))
         if nonempty_count <= 2:
-            cell_b = _sv(row, 1)
-            if " - " in cell_b:
-                current_supplier = cell_b.split(" - ", 1)[1].strip()
+            # Check both col 0 and col 1 for the supplier pattern
+            for check_col in (0, 1):
+                cell_val = _sv(row, check_col)
+                if " - " in cell_val:
+                    current_supplier = cell_val.split(" - ", 1)[1].strip()
+                    break
             continue
 
         # Update current PO No. when col 1 has a numeric value
@@ -203,10 +207,10 @@ def _parse_po_log(filepath: str, cutoff_date):
 # ══════════════════════════════════════════════════════════════════════════════
 #
 # Column layout (0-indexed, confirmed from screenshot):
-#   0  Date    1  MRN No.    2  (blank)    3  Supplier
-#   4  PO No.  5  DC No.     6  Item Code  7  Item Name
-#   8  PO Type 9  Quantity  10  Unit      11  Rate
-#  12  Amount 13  Other     14  NET       15  GST    16  Total
+#   0  Date      1  MRN No.   2  Supplier   3  P.O. No.
+#   4  D.C. No.  5  (blank)   6  Item Code  7  Item Named
+#   8  PO Type   9  Quantity 10  Unit       11  Rate
+#  12  Amount   13  Other    14  NET        15  GST   16  Total
 #
 # Returns: { (po_no, item_code): [ {mrn_no, mrn_date, mrn_qty, unit, total}, ... ] }
 # Multiple MRN rows per (po_no, item_code) are ALL kept.
@@ -214,11 +218,11 @@ def _parse_po_log(filepath: str, cutoff_date):
 def _parse_mrn(filepath: str) -> dict[tuple, list]:
     df = pd.read_excel(filepath, engine="xlrd", header=None)
 
-    # Find header row
+    # Find header row — contains "MRN. No." or "MRN No." and "Supplier"
     header_row_idx = None
     for i, row in df.iterrows():
         vals = [str(v).strip().lower() for v in row if pd.notna(v)]
-        if "supplier" in vals and any("p.o" in v for v in vals):
+        if any("mrn" in v for v in vals) and "supplier" in vals:
             header_row_idx = i
             break
     if header_row_idx is None:
@@ -275,6 +279,10 @@ def _parse_mrn(filepath: str) -> dict[tuple, list]:
             continue
 
         # Date in col 0 → new MRN block
+        # Col layout: 0=Date, 1=MRN No., 2=Supplier, 3=PO No., 4=DC No.,
+        #             5=blank, 6=Item Code, 7=Item Name, 8=PO Type,
+        #             9=Quantity, 10=Unit, 11=Rate, 12=Amount, 13=Other,
+        #             14=NET, 15=GST, 16=Total
         date_val = row.iloc[0] if len(row) > 0 else None
         if pd.notna(date_val):
             try:
@@ -285,15 +293,15 @@ def _parse_mrn(filepath: str) -> dict[tuple, list]:
                         str(date_val), dayfirst=True
                     ).date()
                 current_mrn_no   = _norm(_sv(row, 1))
-                current_supplier = _sv(row, 3)
+                current_supplier = _sv(row, 2)   # Supplier in col C (index 2)
             except Exception:
                 pass
 
         if current_date is None:
             continue
 
-        po_no     = _norm(_sv(row, 4))
-        item_code = _norm(_sv(row, 6))
+        po_no     = _norm(_sv(row, 3))   # P.O. No. in col D (index 3)
+        item_code = _norm(_sv(row, 6))   # Item Code in col G (index 6)
         if not po_no or not item_code:
             continue
 
@@ -304,10 +312,10 @@ def _parse_mrn(filepath: str) -> dict[tuple, list]:
         result[key].append({
             "mrn_no":   current_mrn_no,
             "mrn_date": current_date,
-            "mrn_qty":  _fv(row, 9),
-            "unit":     _sv(row, 10),
-            "rate":     _fv(row, 11),
-            "total":    _fv(row, 16),
+            "mrn_qty":  _fv(row, 9),    # Quantity col J (index 9)
+            "unit":     _sv(row, 10),   # Unit col K (index 10)
+            "rate":     _fv(row, 11),   # Rate col L (index 11)
+            "total":    _fv(row, 16),   # Total col Q (index 16)
         })
 
     return result
