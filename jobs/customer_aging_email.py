@@ -40,7 +40,7 @@ from config import EMAIL_ADDRESS, EMAIL_PASSWORD, EMAIL_SMTP_HOST, EMAIL_SMTP_PO
 logger = logging.getLogger(__name__)
 
 # Path to the ERP aging receivables export. Adjust if the filename/path differs.
-AGING_RECEIVABLES_FILE = r"Z:\fgl_agingreceivable.xls"
+AGING_RECEIVABLES_FILE = "fgl_agingreceivable.xls"
 
 # Fixed column indices (see module docstring)
 COL_INVOICE_NO = 0
