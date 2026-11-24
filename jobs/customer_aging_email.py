@@ -1,26 +1,58 @@
+
 """
 jobs/customer_aging_email.py
 
-Scheduled job: every Monday and Thursday at 9:00 AM PKT (04:00 UTC).
+Scheduled job: Mon & Thu 9:00 AM PKT (04:00 UTC).
 Sends each configured customer their outstanding overdue invoices as an
-inline HTML table (no PDF attachment), per manager's requested format.
+inline HTML table — read DIRECTLY from the ERP aging receivables Excel
+export, bypassing Postgres / load_receivables_to_postgres.py entirely.
 
-Registered in server.py lifespan via AsyncIOScheduler.
+This is a temporary workaround: the ERP export currently has its header
+labels shifted one column vs. the actual data (ERP support is fixing this
+at the source). Column positions below are FIXED based on the real data
+layout confirmed from the export, not detected from header text.
+
+Fixed column layout (0-indexed) confirmed from the raw export:
+    0  (A) = invoice_no       (also customer header row: "AC030040 - NAME")
+    2  (C) = invoice_date
+    3  (D) = credit_days
+    4  (E) = due_days          (age of invoice in days, NOT yet net of credit period)
+    6  (G) = invoice_amount
+    7  (H) = due_amount
+
+overdue_days = due_days - credit_days  (only rows where this is > 0 are overdue)
+
+Once ERP support fixes the export, this file should be reverted to query
+Postgres via tools.sql.get_customer_overdue_invoices instead.
 """
 
 import logging
+import re
 import smtplib
 from datetime import datetime
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 
+import pandas as pd
+
 from config import EMAIL_ADDRESS, EMAIL_PASSWORD, EMAIL_SMTP_HOST, EMAIL_SMTP_PORT
-from tools.sql import get_customer_overdue_invoices
 
 logger = logging.getLogger(__name__)
 
-# Hardcoded recipient config per customer — update as needed.
-# "match" is the ILIKE fuzzy pattern used against aging_receivables.customer_name.
+# Path to the ERP aging receivables export. Adjust if the filename/path differs.
+AGING_RECEIVABLES_FILE = r"Z:\fgl_agingreceivable.xls"
+
+# Fixed column indices (see module docstring)
+COL_INVOICE_NO = 0
+COL_INVOICE_DATE = 2
+COL_CREDIT_DAYS = 3
+COL_DUE_DAYS = 4
+COL_INVOICE_AMOUNT = 6
+COL_DUE_AMOUNT = 7
+
+INVOICE_PATTERN = re.compile(r'^\d{6,8}-\d+$')
+CUSTOMER_CODE_PATTERN = re.compile(r'^(AC\d+)\s*-\s*(.+)$')
+
 CUSTOMER_RECIPIENTS = [
     {
         "display_name": "National Food",
@@ -61,21 +93,76 @@ CUSTOMER_RECIPIENTS = [
     },
 ]
 
+def _to_num(v):
+    if v is None:
+        return None
+    v = str(v).replace(",", "").replace(" ", "")
+    try:
+        return float(v)
+    except ValueError:
+        return None
+
+
+def _load_all_customer_invoices(file_path: str) -> dict:
+    """
+    Parse the raw ERP Excel export once and return a dict of
+    { customer_name_upper: [row_dict, ...] } containing only overdue
+    invoice rows (overdue_days > 0), using fixed column positions.
+    """
+    raw = pd.read_excel(file_path, header=None, dtype=str, na_filter=False).fillna("")
+
+    result: dict[str, list] = {}
+    current_customer_name = None
+
+    for _, row in raw.iterrows():
+        vals = [str(v).strip() for v in row.values]
+        col0 = vals[0] if vals else ""
+        if not col0:
+            continue
+
+        m = CUSTOMER_CODE_PATTERN.match(col0)
+        if m:
+            current_customer_name = m.group(2).strip().upper()
+            result.setdefault(current_customer_name, [])
+            continue
+
+        if INVOICE_PATTERN.match(col0) and current_customer_name:
+            def get(idx):
+                return vals[idx] if idx < len(vals) and vals[idx] not in ("", "nan") else None
+
+            credit_days = _to_num(get(COL_CREDIT_DAYS))
+            due_days = _to_num(get(COL_DUE_DAYS))
+            if credit_days is None or due_days is None:
+                continue
+
+            overdue_days = due_days - credit_days
+            if overdue_days <= 0:
+                continue
+
+            result[current_customer_name].append({
+                "invoice_no": col0,
+                "invoice_date": get(COL_INVOICE_DATE),
+                "overdue_amount": _to_num(get(COL_DUE_AMOUNT)) or _to_num(get(COL_INVOICE_AMOUNT)) or 0,
+                "credit_days": credit_days,
+                "overdue_days": overdue_days,
+            })
+
+    return result
+
 
 def _build_email_body(customer_display_name: str, rows: list) -> str:
     total = sum((r.get("overdue_amount") or 0) for r in rows)
 
     table_rows = ""
     for i, r in enumerate(rows, start=1):
-        inv_date = r["invoice_date"].strftime("%d-%b-%Y") if r.get("invoice_date") else ""
         table_rows += f"""
           <tr>
             <td style="border:1px solid #333;padding:6px;text-align:center;">{i}</td>
-            <td style="border:1px solid #333;padding:6px;text-align:center;">{inv_date}</td>
+            <td style="border:1px solid #333;padding:6px;text-align:center;">{r.get('invoice_date') or ''}</td>
             <td style="border:1px solid #333;padding:6px;text-align:center;">{r.get('invoice_no','')}</td>
             <td style="border:1px solid #333;padding:6px;text-align:right;">{(r.get('overdue_amount') or 0):,.2f}</td>
             <td style="border:1px solid #333;padding:6px;text-align:center;">{r.get('credit_days') or ''}</td>
-            <td style="border:1px solid #333;padding:6px;text-align:center;">{r.get('overdue_days') if r.get('overdue_days') is not None else ''}</td>
+            <td style="border:1px solid #333;padding:6px;text-align:center;">{int(r.get('overdue_days'))}</td>
           </tr>"""
 
     return f"""
@@ -133,7 +220,8 @@ def _send_customer_email(display_name: str, to: list, cc: list, body: str):
 def send_customer_aging_emails():
     """
     Entry point for APScheduler — Mon & Thu 9:00 AM PKT.
-    Sends one email per configured customer with their overdue invoices.
+    Parses the raw ERP Excel export directly and sends one email per
+    configured customer with their overdue invoices.
     """
     logger.info("[customer_aging_email] Job started")
 
@@ -141,12 +229,18 @@ def send_customer_aging_emails():
         logger.error("[customer_aging_email] Email credentials not configured. Aborting.")
         return
 
+    try:
+        all_rows = _load_all_customer_invoices(AGING_RECEIVABLES_FILE)
+    except Exception as e:
+        logger.error(f"[customer_aging_email] Failed to read Excel export: {e}")
+        return
+
     sent, skipped, failed = [], [], []
 
     for cust in CUSTOMER_RECIPIENTS:
         name = cust["display_name"]
         try:
-            rows = get_customer_overdue_invoices(cust["match"])
+            rows = all_rows.get(cust["match"].upper(), [])
             if not rows:
                 logger.info(f"[customer_aging_email] No overdue invoices for {name} — skipping.")
                 skipped.append(name)
