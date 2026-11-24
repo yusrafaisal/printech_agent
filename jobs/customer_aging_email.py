@@ -1,4 +1,3 @@
-
 """
 jobs/customer_aging_email.py
 
@@ -27,6 +26,7 @@ Postgres via tools.sql.get_customer_overdue_invoices instead.
 """
 
 import logging
+import os
 import re
 import smtplib
 from datetime import datetime
@@ -35,11 +35,18 @@ from email.mime.text import MIMEText
 
 import pandas as pd
 
-from config import EMAIL_ADDRESS, EMAIL_PASSWORD, EMAIL_SMTP_HOST, EMAIL_SMTP_PORT
+from config import (
+    EMAIL_ADDRESS,
+    EMAIL_PASSWORD,
+    EMAIL_SMTP_HOST,
+    EMAIL_SMTP_PORT,
+    ERP_REPORTS_BASE_PATH,
+)
 
 logger = logging.getLogger(__name__)
 
-# Path to the ERP aging receivables export. Adjust if the filename/path differs.
+# Same convention as unapproved_po_alerts.py — base path from config,
+# bare filename joined on top of it.
 AGING_RECEIVABLES_FILE = "fgl_agingreceivable.xls"
 
 # Fixed column indices (see module docstring)
@@ -93,6 +100,7 @@ CUSTOMER_RECIPIENTS = [
     },
 ]
 
+
 def _to_num(v):
     if v is None:
         return None
@@ -109,7 +117,7 @@ def _load_all_customer_invoices(file_path: str) -> dict:
     { customer_name_upper: [row_dict, ...] } containing only overdue
     invoice rows (overdue_days > 0), using fixed column positions.
     """
-    raw = pd.read_excel(file_path, header=None, dtype=str, na_filter=False).fillna("")
+    raw = pd.read_excel(file_path, engine="xlrd", header=None, dtype=str, na_filter=False).fillna("")
 
     result: dict[str, list] = {}
     current_customer_name = None
@@ -229,8 +237,13 @@ def send_customer_aging_emails():
         logger.error("[customer_aging_email] Email credentials not configured. Aborting.")
         return
 
+    file_path = os.path.join(ERP_REPORTS_BASE_PATH, AGING_RECEIVABLES_FILE)
+    if not os.path.exists(file_path):
+        logger.error(f"[customer_aging_email] Aging receivables file not found: {file_path}")
+        return
+
     try:
-        all_rows = _load_all_customer_invoices(AGING_RECEIVABLES_FILE)
+        all_rows = _load_all_customer_invoices(file_path)
     except Exception as e:
         logger.error(f"[customer_aging_email] Failed to read Excel export: {e}")
         return
