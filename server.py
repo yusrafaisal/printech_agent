@@ -59,6 +59,7 @@ from jobs.weekly_receivables import send_weekly_receivables_emails
 from jobs.weekly_stock_p3 import send_weekly_stock_p3_email
 from jobs.weekly_stock_p1_qc_reject import send_weekly_stock_p1_qc_reject_email
 from jobs.unapproved_po_alerts import send_unapproved_po_alerts
+from jobs.customer_aging_email import send_customer_aging_emails
 
 scheduler = AsyncIOScheduler()
 
@@ -88,6 +89,13 @@ async def lifespan(app):
         trigger=CronTrigger(day_of_week="mon,wed,fri", hour=11, minute=0, timezone="UTC"),  # Mon/Wed/Fri 4:00 PM PKT
         # trigger=DateTrigger(run_date="2026-09-22 15:33:00", timezone="UTC"),  # 6:15 PM PKT today
         id="weekly_stock_p1_qc_reject",
+        replace_existing=True,
+        misfire_grace_time=3600,
+    )
+    scheduler.add_job(
+        send_customer_aging_emails,
+        trigger=CronTrigger(day_of_week="mon,thu", hour=4, minute=0, timezone="UTC"),  # Mon/Thu 9:00 AM PKT
+        id="customer_aging_email",
         replace_existing=True,
         misfire_grace_time=3600,
     )

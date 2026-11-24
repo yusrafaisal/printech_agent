@@ -3,7 +3,7 @@
 ## Purpose
 This project is a full-stack internal assistant for PrintTech Packages (Pvt.) Ltd. It provides:
 - A FastAPI backend that authenticates users, stores chat history, and streams agent responses over SSE.
-- LangGraph/LangChain ReAct agents for Accounts Receivable, Accounts Payable, Sales Tax invoice PDF search, Stock P1 (Item Trial Balance - Plant 1), Stock P3 (Item Trial Balance - Plant 3 / PT-3), Sale Orders P1 (Sale Order Listing - Plant 1), Sale Orders P3 (Sale Order Listing - Plant 3 / PT-3), and Material Availability.
+- LangGraph/LangChain ReAct agents for Accounts Receivable, Accounts Payable, Sales Tax invoice PDF search, Stock P1 (Item Trial Balance - Plant 1), Stock P3 (Item Trial Balance - Plant 3 / PT-3), Sale Orders P1 (Sale Order Listing - Plant 1), Sale Orders P3 (Sale Order Listing - Plant 3 / PT-3), Material Availability P1, and Material Availability PT-3.
 - A Next.js frontend that exposes the chat UI, admin user creation, login, and draft email actions.
 - Utilities to load ERP Excel aging reports into PostgreSQL and watch for ERP file changes.
 
@@ -15,9 +15,9 @@ This document is meant to be handed to an AI so it can quickly understand curren
 - database.py: SQLAlchemy engine and chat table creation helpers.
 - server.py: FastAPI app, CORS, lifespan hooks, route mounting.
 - routes/: FastAPI route modules (auth, chat, documents, transcribe).
-- agents/: LangGraph agents (receivable, payable, sales_tax, stock_p1, stock_p3, sale_order_p1, sale_order_p3, material_availability).
+- agents/: LangGraph agents (receivable, payable, sales_tax, stock_p1, stock_p3, sale_order_p1, sale_order_p3, material_availability, material_availability_pt3).
 - tools/: SQL execution, PDF generation, email draft/send logic, invoice finder.
-- jobs/: Scheduled and event-triggered background jobs (weekly_receivables.py, weekly_stock_p3.py, daily_complaints.py, weekly_stock_p1_qc_reject.py).
+- jobs/: Scheduled and event-triggered background jobs (weekly_receivables.py, weekly_stock_p3.py, daily_complaints.py, weekly_stock_p1_qc_reject.py, unapproved_po_alerts.py).
 - load_receivables_to_postgres.py: Parse ERP receivables Excel into PostgreSQL.
 - load_payables_to_postgres.py: Parse ERP payables Excel into PostgreSQL.
 - load_stock_p1_to_postgres.py: Parse ERP Item Trial Balance Excel (Plant 1) into PostgreSQL.
@@ -58,6 +58,7 @@ PostgreSQL is used for:
 - sale_orders_p1 table populated by load_sale_orders_p1_to_postgres.py.
 - sale_orders_p3 table populated by load_sale_orders_p3_to_postgres.py.
 - salesman_emails table: manually maintained lookup of salesman_name → email, used by receivable, sale_order_p1, and sale_order_p3 agents to resolve salesman emails by name.
+- api_usage table: stores LLM token usage and estimated cost per chat request. It supports the admin usage dashboard.
 
 Tables created:
 - users
@@ -74,13 +75,18 @@ Tables created:
 - messages
   - id, conversation_id, role, content, created_at
 
+- api_usage
+  - id, user_id (FK to users), conversation_id, agent, model,
+  - input_tokens, output_tokens, cost_usd, created_at
+  - Indexed by user_id and created_at.
+
 ### Auth flow
 - Admin login:
   - POST /auth/admin/login with ADMIN_EMPLOYEE_ID and ADMIN_PASSWORD from .env.
   - Returns an admin token valid for ~8 hours.
 - User signup (admin only):
   - POST /auth/signup with Bearer admin token.
-  - Requires agent list (receivable, payable, sales_tax, stock_p1, stock_p3, sale_order_p1, sale_order_p3, material_availability).
+  - Requires agent list (receivable, payable, sales_tax, stock_p1, stock_p3, sale_order_p1, sale_order_p3, material_availability, material_availability_pt3).
   - VALID_AGENTS in auth.py controls which agent names are accepted.
 - User login:
   - POST /auth/login with employee_id and password.
@@ -113,7 +119,7 @@ Tables created:
   - GET /last-updated (see Runtime Notes and Gaps section for behavior)
 
 ### Agents
-All eight agents are implemented and wired in chat_routes.py.
+All nine agents are implemented and wired in chat_routes.py.
 
 - Receivable agent: agents/receivable_agent.py
   - Tools: query_receivables, fuzzy_search, generate_pdf, generate_full_report, draft_email, lookup_salesman_email.
@@ -157,6 +163,14 @@ All eight agents are implemented and wired in chat_routes.py.
 - Material Availability agent: agents/material_availability_agent.py
   - Tools: search_product, check_availability, get_product_bom, find_substitutes, draft_email.
   - Behavior: searches the product BOM, checks raw material requirements against Stock P1, reports available/insufficient materials, and suggests substitutes for unavailable materials; never sends email automatically.
+
+- Material Availability PT-3 agent: agents/material_availability_pt3_agent.py
+  - Tools: search_product_pt3, get_product_bom_pt3, check_availability_pt3, find_stock_material, find_stock_groups_pt3, match_material_in_group, find_substitutes_pt3, draft_email.
+  - Behavior: searches the PT-3 product BOM, checks requirements against the stock_p3 table, and uses tiered name/keyword/category matching because the PT-3 BOM stores category labels rather than exact stock material codes.
+  - Stock browsing supports a group-first flow: resolve the BOM material category, present stock item groups/brands, then rank items in the selected group by width/height/GSM closeness.
+  - Match tiers are Tier 1 (reliable fuzzy name), Tier 2 (keyword match, verify with store), and Tier 3 (category fallback, verify with store).
+  - GSM is read directly from the PT-3 BOM; no PT-1 micron × density conversion is used.
+  - Every response identifies its source as "Material Availability (PT-3)" and never sends email automatically.
 
 ### Tools
 - tools/sql.py
@@ -209,11 +223,18 @@ All eight agents are implemented and wired in chat_routes.py.
   - _body_to_html: converts plain text / markdown to HTML. Also used by weekly_receivables and weekly_stock_p3 jobs for automated emails.
   - send_bulk_email: sends one email per customer in a bulk draft session.
 
+  - API usage tracking:
+    - create_api_usage_table() creates api_usage and usage indexes; chat_stream accumulates streamed LLM token usage and calls record_api_usage asynchronously.
+    - api_usage stores user, conversation, agent, model, input/output tokens, cost, and timestamp.
+    - users also stores running input/output token and cost totals.
+    - Estimated cost is calculated from GPT4O_INPUT_RATE_PER_1K and GPT4O_OUTPUT_RATE_PER_1K in config.py.
+    - GET /admin/usage returns per-user totals, per-agent totals, a 30-day daily cost trend, and per-user/per-agent breakdowns.
+
 ### Scheduled Jobs
 Registered in server.py lifespan via APScheduler's AsyncIOScheduler.
 
 - jobs/weekly_receivables.py: send_weekly_receivables_emails
-  - Trigger: every Monday, Tuesday, and Thursday at 10:30 AM PKT (05:30 UTC).
+  - Trigger: every Monday and Thursday at 11:30 AM PKT (06:30 UTC).
   - misfire_grace_time=3600: fires even if server was down at scheduled time, as long as it restarts within 1 hour.
   - Three recipient categories:
     1. TEST_RECIPIENTS: hardcoded list, always sent full company-wide aging PDF. Currently contains Yusra Faisal. Empty this list after testing.
@@ -226,7 +247,7 @@ Registered in server.py lifespan via APScheduler's AsyncIOScheduler.
   - Logs: sent / skipped (no email or no data) / failed logged via Python logging module.
 
 - jobs/weekly_stock_p3.py: send_weekly_stock_p3_email
-  - Trigger: configured in server.py (currently Thursday at scheduled time — update as needed).
+  - Trigger: every Tuesday and Friday at 11:30 AM PKT (06:30 UTC), configured in server.py.
   - misfire_grace_time=3600: fires even if server was down, as long as it restarts within 1 hour.
   - Fetches Stock P3 items via get_stock_p3_by_sub_category_days_over(min_days=60, filter_sub="board").
   - Generates one PDF (generate_stock_p1_pdf with group_by="sub_category", prefix="stock_p3").
@@ -250,12 +271,19 @@ Registered in server.py lifespan via APScheduler's AsyncIOScheduler.
   - Tracks the last processed transaction number in last_updated_complaints.txt.
   - Logs: parsing, skipped, sent, and failed email activity via Python logging module.
 
+- jobs/unapproved_po_alerts.py: send_unapproved_po_alerts
+  - Reads fin_tlog_po_sf_1.xls for stale "Un-Approved" PO lines and fin_tlog_receipt_sf_nm_1.xls for matching MRN receipt rows.
+  - A PO is stale when its PO date is at least APPROVAL_LAG_DAYS (default 3 days) before the run date.
+  - PO value is calculated as the sum of PO quantity × rate. POs below PKR 2.5 million are sent to WAQAS_RECIPIENTS; POs at or above PKR 2.5 million are sent to DIRECTOR_RECIPIENTS.
+  - Each alert lists the PO, supplier, PO date, pending days, item details, balance quantities, and all matching MRN lines.
+  - The job currently has a one-time DateTrigger entry in server.py for 2026-11-18; its Mon/Wed CronTrigger registration is present but commented out. Re-enable or replace the DateTrigger when recurring scheduling is required.
+  - Testing recipients and TODO placeholder recipients in WAQAS_RECIPIENTS and DIRECTOR_RECIPIENTS must be reviewed before production use.
+
 - Logging configuration (server.py):
-  - RotatingFileHandler path is dynamic: os.path.join(os.path.dirname(__file__), "logs", "printtech.log").
-  - Logs folder auto-created on startup — works on both local and remote server without hardcoding paths.
+  - server.py currently configures a RotatingFileHandler at C:\Users\Administrator\Desktop\printech_agent\logs\printtech.log.
+  - A dynamic os.path.dirname(__file__) implementation exists but is commented out.
   - Max 5MB per file, 2 backups (3 files total, ~15MB max).
-  - All [weekly_receivables], [weekly_stock_p3] logs and uvicorn logs captured here.
-  - NSSM stdout/stderr also pointed to same logs\ folder.
+  - All scheduled-job, API, and uvicorn/application logs should be checked in this log location.
 
 ### Background processes
 - watcher.py
@@ -267,6 +295,9 @@ Registered in server.py lifespan via APScheduler's AsyncIOScheduler.
     - load_stock_p3_to_postgres.py (fin_itemtrialbalance_pt3.xls)
     - load_sale_orders_p1_to_postgres.py (fin_saleorderlog.xls)
     - load_sale_orders_p3_to_postgres.py (fin_saleorderlog_pt3.xls)
+    - load_product_bom_to_postgres.py (fin_item_list_1_cw.xls)
+    - load_product_bom_pt3_to_postgres.py (fin_item_list_3_cw.xlsx)
+    - load_item_list_to_postgres.py and load_product_list_to_postgres.py
     - daily_complaints.py (fgl_customercomplaintlist.xls)
   - Backs up changed files to C:\printech-reports\processed.
   - Polling fallback every 5 minutes + daily PDF cleanup.
@@ -292,6 +323,10 @@ Registered in server.py lifespan via APScheduler's AsyncIOScheduler.
 
 - app/admin/page.tsx
   - Admin login and user creation with agent access checkboxes.
+  - Provides a link to the API usage dashboard.
+
+- app/admin/usage/page.tsx
+  - Displays all-time total cost, input/output token totals, 30-day cost trend, per-user totals, per-agent totals, and per-user/per-agent cost breakdown.
 
 ### API base selection
 The frontend chooses API base as:
@@ -394,6 +429,9 @@ Important for an AI to understand actual behavior vs planned behavior:
 - generate_sale_order_p1_pdf is reused for Sale Order P3 PDFs via variant="p3" parameter. report_title param overrides the PDF header text if provided; defaults are "SALE ORDER LISTING" for P1 and "SALE ORDER LISTING (PT-3)" for P3.
 - normalizePdfLinks in page.tsx must include all PDF filename prefixes: inv_, receivables_, payables_, generic_, stock_p1_, stock_p3_, sale_order_p1_, sale_order_p3_. Missing prefixes cause broken download links in chat.
 - Generate PDF button in UI passes selected_tool="pdf" which appends a direct instruction to bypass agent confirmation and call generate_pdf immediately.
+- The PT-3 material availability agent requires PT-3 BOM and stock_p3 data to be loaded; tier 2/3 matches remain provisional until confirmed by the store.
+- The unapproved PO alert job's recurring CronTrigger is currently commented out in server.py and replaced by a one-time DateTrigger. Restore a recurring trigger after the deployment date if alerts are intended to continue.
+- The usage dashboard currently fetches /admin/usage-data, while chat_routes.py exposes GET /admin/usage; this route mismatch needs to be corrected or an alias added before the dashboard will load usage data.
 
 ## Typical Local Run (Windows)
 Backend (from repo root):

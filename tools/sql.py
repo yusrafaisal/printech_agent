@@ -212,6 +212,25 @@ def get_customers_under_salesman(salesman_name: str) -> list[str]:
     rows = execute_sql(sql, {"name": f"%{salesman_name}%"})
     return [r["customer_name"] for r in rows]
 
+def get_customer_overdue_invoices(name_pattern: str):
+    """
+    Fetch overdue invoice rows for one customer, for the scheduled aging email.
+    overdue_days = due_days - credit_days (days since invoice, minus the
+    agreed credit period). Only rows where that's > 0 are overdue.
+    Returns rows ordered oldest invoice first.
+    """
+    sql = """
+        SELECT invoice_date, invoice_no, due_amount AS overdue_amount,
+               credit_days, due_days,
+               (due_days - credit_days) AS overdue_days
+        FROM aging_receivables
+        WHERE REGEXP_REPLACE(customer_name, '\\s+', ' ', 'g') ILIKE :name
+          AND row_type = 'invoice'
+          AND (due_days - credit_days) > 0
+        ORDER BY invoice_date ASC
+    """
+    return execute_sql(sql, {"name": f"%{name_pattern}%"})
+
 # ── PAYABLES ──
 PAYABLES_TABLE = "aging_payables"
 
