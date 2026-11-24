@@ -13,7 +13,7 @@ layout confirmed from the export, not detected from header text.
 
 Fixed column layout (0-indexed) confirmed from the raw export:
     0  (A) = invoice_no       (also customer header row: "AC030040 - NAME")
-    2  (C) = invoice_date
+    1  (B) = invoice_date
     3  (D) = credit_days
     4  (E) = due_days          (age of invoice in days, NOT yet net of credit period)
     6  (G) = invoice_amount
@@ -51,7 +51,7 @@ AGING_RECEIVABLES_FILE = "fgl_agingreceivable.xls"
 
 # Fixed column indices (see module docstring)
 COL_INVOICE_NO = 0
-COL_INVOICE_DATE = 2
+COL_INVOICE_DATE = 1
 COL_CREDIT_DAYS = 3
 COL_DUE_DAYS = 4
 COL_INVOICE_AMOUNT = 6

@@ -94,7 +94,7 @@ async def lifespan(app):
     )
     scheduler.add_job(
         send_customer_aging_emails,
-        trigger=CronTrigger(day_of_week="mon,thu", hour=4, minute=0, timezone="UTC"),  # Mon/Thu 9:00 AM PKT
+        trigger=CronTrigger(day_of_week="mon,tue,thu", hour=15, minute=59, timezone="UTC"),  # Mon/Thu 9:00 AM PKT
         id="customer_aging_email",
         replace_existing=True,
         misfire_grace_time=3600,
@@ -106,13 +106,6 @@ async def lifespan(app):
         # replace_existing=True,
         # misfire_grace_time=3600,
     # )
-    scheduler.add_job(
-        send_unapproved_po_alerts,
-        trigger=DateTrigger(run_date="2026-11-18 05:29:00", timezone="UTC"),
-        id="unapproved_po_alerts",
-        replace_existing=True,
-        misfire_grace_time=3600,
-    )
     scheduler.start()
     print("[SERVER] Started")
     yield
