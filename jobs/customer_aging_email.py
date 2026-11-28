@@ -185,7 +185,7 @@ def _load_all_customer_invoices(file_path: str) -> dict:
 
             result[current_customer_name].append({
                 "invoice_no": col0,
-                "invoice_date": get(COL_INVOICE_DATE),
+                "invoice_date": (get(COL_INVOICE_DATE) or "").split(" ")[0] or None,
                 "overdue_amount": _to_num(get(COL_DUE_AMOUNT)) or _to_num(get(COL_INVOICE_AMOUNT)) or 0,
                 "credit_days": credit_days,
                 "overdue_days": overdue_days,
