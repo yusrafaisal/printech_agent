@@ -351,20 +351,26 @@ def _build_email_html(
               <td class="cell">{it["nature"] or "-"}</td>
             </tr>"""
 
-        days_color = "#c0392b" if g["days_pending"] >= 5 else "#e67e22"
+        days_color = "#9a5b00" if g["days_pending"] >= 5 else "#8a6d00"
 
         po_blocks += f"""
         <div class="po-block">
           <table width="100%" cellpadding="0" cellspacing="0" class="po-header">
             <tr>
               <td class="po-header-cell">
-                <div class="po-info">
-                  <div><strong>P.O. No.:</strong> {g["po_no"]}</div>
-                  <div><strong>Supplier:</strong> {g["supplier"] or "-"}</div>
-                  <div><strong>PO Date:</strong> {g["po_date"].strftime("%d/%m/%Y")}</div>
-                  <div style="color:{days_color};"><strong>Pending:</strong> {g["days_pending"]} day{"s" if g["days_pending"] != 1 else ""}</div>
+                <table width="100%" cellpadding="0" cellspacing="0">
+                  <tr>
+                    <td class="po-no">P.O. No. {g["po_no"]}</td>
+                    <td class="po-amount-cell">PKR {_fmt(g["total_amount"])}</td>
+                  </tr>
+                </table>
+                <div class="po-meta">
+                  <span>{g["supplier"] or "-"}</span>
+                  <span class="dot">&bull;</span>
+                  <span>{g["po_date"].strftime("%d/%m/%Y")}</span>
+                  <span class="dot">&bull;</span>
+                  <span style="color:{days_color};font-weight:600;">Pending {g["days_pending"]}d</span>
                 </div>
-                <div class="po-amount"><strong>PO Amount: PKR {_fmt(g["total_amount"])}</strong></div>
               </td>
             </tr>
           </table>
@@ -396,26 +402,30 @@ def _build_email_html(
 <head>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <style>
-    body {{ font-family: Arial, Helvetica, sans-serif; font-size: 13px; color: #333; line-height: 1.6; margin: 0; padding: 0; background-color: #f4f4f4; }}
-    .container {{ max-width: 680px; margin: 0 auto; background-color: #ffffff; padding: 20px; border-radius: 8px; }}
-    .po-block {{ margin-bottom: 26px; }}
-    .po-header {{ background-color: #1F3166; border-radius: 6px 6px 0 0; }}
-    .po-header-cell {{ padding: 12px 16px; color: #fff; }}
-    .po-info div {{ font-size: 12.5px; margin-bottom: 3px; }}
-    .po-amount {{ font-size: 13.5px; margin-top: 6px; }}
-    .table-scroll {{ overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid #e0e0e0; border-top: none; border-radius: 0 0 6px 6px; }}
-    table.item-table {{ border-collapse: collapse; width: 100%; min-width: 760px; font-size: 12px; }}
-    table.item-table thead tr {{ background-color: #eef0f5; }}
-    table.item-table th {{ padding: 7px 8px; text-align: left; color: #1F3166; border-bottom: 2px solid #d8dce6; white-space: nowrap; }}
-    table.item-table td.cell {{ padding: 6px 8px; border-bottom: 1px solid #eee; white-space: nowrap; }}
+    body {{ font-family: -apple-system, Segoe UI, Arial, Helvetica, sans-serif; font-size: 14px; color: #2b2f3a; line-height: 1.6; margin: 0; padding: 0; background-color: #eef0f3; }}
+    .container {{ max-width: 720px; margin: 0 auto; background-color: #ffffff; padding: 22px; }}
+    .po-block {{ margin-bottom: 22px; border: 1px solid #dfe2e8; border-radius: 6px; overflow: hidden; }}
+    .po-header {{ background-color: #f7f8fa; border-bottom: 1px solid #dfe2e8; border-left: 4px solid #2c3e6e; }}
+    .po-header-cell {{ padding: 10px 14px; }}
+    .po-no {{ font-size: 15px; font-weight: 700; color: #1a1f33; }}
+    .po-amount-cell {{ text-align: right; font-size: 15px; font-weight: 700; color: #1a1f33; }}
+    .po-meta {{ font-size: 12.5px; color: #6b7280; margin-top: 4px; }}
+    .po-meta .dot {{ margin: 0 6px; color: #c3c7d0; }}
+    .table-scroll {{ overflow-x: auto; -webkit-overflow-scrolling: touch; }}
+    table.item-table {{ border-collapse: collapse; width: 100%; min-width: 780px; font-size: 13px; }}
+    table.item-table thead tr {{ background-color: #f1f2f5; }}
+    table.item-table th {{ padding: 9px 10px; text-align: left; color: #44485a; font-weight: 600; border-bottom: 1px solid #dfe2e8; white-space: nowrap; }}
+    table.item-table tbody tr:nth-child(odd) {{ background-color: #fafafb; }}
+    table.item-table td.cell {{ padding: 9px 10px; border-bottom: 1px solid #edeef1; white-space: nowrap; color: #2b2f3a; }}
     table.item-table td.num {{ text-align: right; }}
-    .grand-total {{ border-top: 2px solid #1F3166; padding-top: 8px; margin-top: 4px; font-size: 14px; font-weight: bold; text-align: right; }}
-    .footer-note {{ font-size: 11px; color: #999; }}
+    .grand-total {{ border-top: 2px solid #2c3e6e; padding-top: 10px; margin-top: 6px; font-size: 15px; font-weight: 700; text-align: right; color: #1a1f33; }}
+    .footer-note {{ font-size: 11.5px; color: #9aa0ab; }}
     @media only screen and (max-width: 600px) {{
-      .container {{ padding: 14px; border-radius: 0; }}
+      .container {{ padding: 14px; }}
       .po-header-cell {{ padding: 10px 12px; }}
-      .po-info div {{ font-size: 12px; }}
-      table.item-table {{ font-size: 11px; min-width: 700px; }}
+      .po-no, .po-amount-cell {{ font-size: 13.5px; }}
+      table.item-table {{ font-size: 12px; min-width: 720px; }}
+      table.item-table th, table.item-table td.cell {{ padding: 8px; }}
     }}
   </style>
 </head>
@@ -425,7 +435,7 @@ def _build_email_html(
 
     <p>The following <strong>{len(po_groups)} Purchase Order{"s" if len(po_groups) != 1 else ""}</strong>
     for <strong>{unit_label}</strong> - <em>{tier_label}</em> - remain
-    <strong style="color:#c0392b;">Un-Approved</strong> for 3 or more days as on
+    <strong style="color:#8a1f1f;">Un-Approved</strong> for 3 or more days as on
     <strong>{as_on}</strong>. Kindly review and approve at your earliest.</p>
 
     {po_blocks}
