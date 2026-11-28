@@ -328,20 +328,20 @@ def _parse_mrn(filepath: str) -> dict[tuple, list]:
 # ══════════════════════════════════════════════════════════════════════════════
 
 def _fmt(n) -> str:
-    if n is None: return "—"
+    if n is None: return "-"
     try:
         return f"{int(round(float(n))):,}"
     except Exception:
-        return "—"
+        return "-"
 
 def _fmtf(n) -> str:
     """Format with 2 decimals for quantities."""
-    if n is None: return "—"
+    if n is None: return "-"
     try:
         v = float(n)
         return f"{v:,.2f}".rstrip("0").rstrip(".")
     except Exception:
-        return "—"
+        return "-"
 
 
 def _build_email_html(recipient_name: str, po_groups: list[dict], as_on: str) -> str:
@@ -351,6 +351,10 @@ def _build_email_html(recipient_name: str, po_groups: list[dict], as_on: str) ->
     items: list of item dicts:
       { item_code, item_desc, po_qty, po_kgs, bal_qty, rate, unit,
         mrn_rows: [{mrn_no, mrn_date, mrn_qty, unit, total}, ...] }
+
+    Styled to match jobs/unapproved_tech_po_alerts.py — compact header card
+    with a left navy accent, muted colors, and a horizontally-scrollable
+    item table (scrollbar hidden) for mobile readability.
     """
     grand_po_value = sum(g["po_value"] for g in po_groups)
     po_blocks = ""
@@ -363,11 +367,11 @@ def _build_email_html(recipient_name: str, po_groups: list[dict], as_on: str) ->
             for mrn in it["mrn_rows"]:
                 # Item Code, Item Name, PO Qty, PO KGS, Bal Qty only on first MRN row of item
                 if first:
-                    item_code_cell = f'<td style="padding:5px 8px;border:1px solid #ddd;" rowspan="{rs}">{it["item_code"]}</td>'
-                    item_name_cell = f'<td style="padding:5px 8px;border:1px solid #ddd;" rowspan="{rs}">{it["item_desc"]}</td>'
-                    po_qty_cell    = f'<td style="padding:5px 8px;border:1px solid #ddd;text-align:right;" rowspan="{rs}">{_fmtf(it["po_qty"])} {it["unit"]}</td>'
-                    po_kgs_cell    = f'<td style="padding:5px 8px;border:1px solid #ddd;text-align:right;" rowspan="{rs}">{_fmtf(it["po_kgs"])}</td>'
-                    bal_qty_cell   = f'<td style="padding:5px 8px;border:1px solid #ddd;text-align:right;" rowspan="{rs}">{_fmtf(it["bal_qty"])}</td>'
+                    item_code_cell = f'<td class="cell" rowspan="{rs}">{it["item_code"]}</td>'
+                    item_name_cell = f'<td class="cell" rowspan="{rs}">{it["item_desc"]}</td>'
+                    po_qty_cell    = f'<td class="cell num" rowspan="{rs}">{_fmtf(it["po_qty"])} {it["unit"]}</td>'
+                    po_kgs_cell    = f'<td class="cell num" rowspan="{rs}">{_fmtf(it["po_kgs"])}</td>'
+                    bal_qty_cell   = f'<td class="cell num" rowspan="{rs}">{_fmtf(it["bal_qty"])}</td>'
                     first = False
                 else:
                     item_code_cell = item_name_cell = po_qty_cell = po_kgs_cell = bal_qty_cell = ""
@@ -379,78 +383,107 @@ def _build_email_html(recipient_name: str, po_groups: list[dict], as_on: str) ->
                   {po_qty_cell}
                   {po_kgs_cell}
                   {bal_qty_cell}
-                  <td style="padding:5px 8px;border:1px solid #ddd;">{mrn["mrn_no"]}</td>
-                  <td style="padding:5px 8px;border:1px solid #ddd;">{mrn["mrn_date"].strftime("%d/%m/%Y")}</td>
-                  <td style="padding:5px 8px;border:1px solid #ddd;text-align:right;">{_fmtf(mrn["mrn_qty"])} {mrn["unit"]}</td>
-                  <td style="padding:5px 8px;border:1px solid #ddd;text-align:right;">{_fmt(mrn["rate"])}</td>
-                  <td style="padding:5px 8px;border:1px solid #ddd;text-align:right;font-weight:bold;">PKR {_fmt(mrn["total"])}</td>
+                  <td class="cell">{mrn["mrn_no"]}</td>
+                  <td class="cell">{mrn["mrn_date"].strftime("%d/%m/%Y")}</td>
+                  <td class="cell num">{_fmtf(mrn["mrn_qty"])} {mrn["unit"]}</td>
+                  <td class="cell num">{_fmt(mrn["rate"])}</td>
+                  <td class="cell num" style="font-weight:bold;">PKR {_fmt(mrn["total"])}</td>
                 </tr>"""
 
-        days_color = "#c0392b" if g["days_pending"] >= 5 else "#e67e22"
+        days_color = "#9a5b00" if g["days_pending"] >= 5 else "#8a6d00"
 
         po_blocks += f"""
-        <div style="margin-bottom:28px;">
-          <table style="width:100%;border-collapse:collapse;margin-bottom:6px;">
+        <div class="po-block">
+          <table width="100%" cellpadding="0" cellspacing="0" class="po-header">
             <tr>
-              <td style="font-size:13px;">
-                <strong>P.O. No.:</strong> {g["po_no"]} &nbsp;|&nbsp;
-                <strong>Supplier:</strong> {g["supplier"] or "—"} &nbsp;|&nbsp;
-                <strong>PO Date:</strong> {g["po_date"].strftime("%d/%m/%Y")} &nbsp;|&nbsp;
-                <strong style="color:{days_color};">
-                  Pending: {g["days_pending"]} day{"s" if g["days_pending"] != 1 else ""}
-                </strong>
-              </td>
-              <td style="text-align:right;font-size:13px;">
-                <strong>PO Value: PKR {_fmt(g["po_value"])}</strong>
+              <td class="po-header-cell">
+                <table width="100%" cellpadding="0" cellspacing="0">
+                  <tr>
+                    <td class="po-no">P.O. No. {g["po_no"]}</td>
+                    <td class="po-amount-cell">PKR {_fmt(g["po_value"])}</td>
+                  </tr>
+                </table>
+                <div class="po-meta">
+                  <span>{g["supplier"] or "-"}</span>
+                  <span class="dot">&bull;</span>
+                  <span>{g["po_date"].strftime("%d/%m/%Y")}</span>
+                  <span class="dot">&bull;</span>
+                  <span style="color:{days_color};font-weight:600;">Pending {g["days_pending"]}d</span>
+                </div>
               </td>
             </tr>
           </table>
-          <table style="border-collapse:collapse;width:100%;font-size:12px;">
-            <thead>
-              <tr style="background-color:#1F3166;color:#fff;">
-                <th style="padding:6px 8px;border:1px solid #ccc;text-align:left;">Item Code</th>
-                <th style="padding:6px 8px;border:1px solid #ccc;text-align:left;">Item Name</th>
-                <th style="padding:6px 8px;border:1px solid #ccc;text-align:right;">PO Qty</th>
-                <th style="padding:6px 8px;border:1px solid #ccc;text-align:right;">PO KGS</th>
-                <th style="padding:6px 8px;border:1px solid #ccc;text-align:right;">Bal. Qty</th>
-                <th style="padding:6px 8px;border:1px solid #ccc;text-align:left;">MRN No.</th>
-                <th style="padding:6px 8px;border:1px solid #ccc;text-align:left;">MRN Date</th>
-                <th style="padding:6px 8px;border:1px solid #ccc;text-align:right;">MRN Qty</th>
-                <th style="padding:6px 8px;border:1px solid #ccc;text-align:right;">Rate</th>
-                <th style="padding:6px 8px;border:1px solid #ccc;text-align:right;">Total (PKR)</th>
-              </tr>
-            </thead>
-            <tbody>{item_rows}
-            </tbody>
-          </table>
+          <div class="table-scroll">
+            <table class="item-table" cellpadding="0" cellspacing="0">
+              <thead>
+                <tr>
+                  <th>Item Code</th>
+                  <th>Item Name</th>
+                  <th>PO Qty</th>
+                  <th>PO KGS</th>
+                  <th>Bal. Qty</th>
+                  <th>MRN No.</th>
+                  <th>MRN Date</th>
+                  <th>MRN Qty</th>
+                  <th>Rate</th>
+                  <th>Total (PKR)</th>
+                </tr>
+              </thead>
+              <tbody>{item_rows}
+              </tbody>
+            </table>
+          </div>
         </div>"""
 
     return f"""
 <html>
-<body style="font-family:Arial,sans-serif;font-size:13px;color:#333;line-height:1.7;padding:28px;">
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <style>
+    body {{ font-family: -apple-system, Segoe UI, Arial, Helvetica, sans-serif; font-size: 14px; color: #2b2f3a; line-height: 1.6; margin: 0; padding: 0; background-color: #eef0f3; }}
+    .container {{ max-width: 720px; margin: 0 auto; background-color: #ffffff; padding: 22px; }}
+    .po-block {{ margin-bottom: 22px; border: 1px solid #dfe2e8; border-radius: 6px; overflow: hidden; }}
+    .po-header {{ background-color: #f7f8fa; border-bottom: 1px solid #dfe2e8; border-left: 4px solid #2c3e6e; }}
+    .po-header-cell {{ padding: 10px 14px; }}
+    .po-no {{ font-size: 15px; font-weight: 700; color: #1a1f33; }}
+    .po-amount-cell {{ text-align: right; font-size: 15px; font-weight: 700; color: #1a1f33; }}
+    .po-meta {{ font-size: 12.5px; color: #6b7280; margin-top: 4px; }}
+    .po-meta .dot {{ margin: 0 6px; color: #c3c7d0; }}
+    .table-scroll {{ overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; -ms-overflow-style: none; }}
+    .table-scroll::-webkit-scrollbar {{ display: none; height: 0; }}
+    table.item-table {{ border-collapse: collapse; width: 100%; min-width: 780px; font-size: 13px; }}
+    table.item-table thead tr {{ background-color: #f1f2f5; }}
+    table.item-table th {{ padding: 9px 10px; text-align: left; color: #44485a; font-weight: 600; border-bottom: 1px solid #dfe2e8; white-space: nowrap; }}
+    table.item-table tbody tr:nth-child(odd) {{ background-color: #fafafb; }}
+    table.item-table td.cell {{ padding: 9px 10px; border-bottom: 1px solid #edeef1; white-space: nowrap; color: #2b2f3a; }}
+    table.item-table td.num {{ text-align: right; }}
+    .grand-total {{ border-top: 2px solid #2c3e6e; padding-top: 10px; margin-top: 6px; font-size: 15px; font-weight: 700; text-align: right; color: #1a1f33; }}
+    .footer-note {{ font-size: 11.5px; color: #9aa0ab; }}
+    @media only screen and (max-width: 600px) {{
+      .container {{ padding: 14px; }}
+      .po-header-cell {{ padding: 10px 12px; }}
+      .po-no, .po-amount-cell {{ font-size: 13.5px; }}
+      table.item-table {{ font-size: 12px; min-width: 720px; }}
+      table.item-table th, table.item-table td.cell {{ padding: 8px; }}
+    }}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <p>Dear <strong>{recipient_name}</strong>,</p>
 
-  <p>Dear <strong>{recipient_name}</strong>,</p>
+    <p>The following <strong>{len(po_groups)} Purchase Order{"s" if len(po_groups) != 1 else ""}</strong>
+    remain <strong style="color:#8a1f1f;">Un-Approved</strong> for 3 or more days as on
+    <strong>{as_on}</strong>. Kindly review and approve at your earliest.</p>
 
-  <p>The following <strong>{len(po_groups)} Purchase Order{"s" if len(po_groups) != 1 else ""}</strong>
-  remain <strong style="color:#c0392b;">Un-Approved</strong> for 3 or more days as on
-  <strong>{as_on}</strong>. Kindly review and approve at your earliest.</p>
+    {po_blocks}
 
-  {po_blocks}
+    <div class="grand-total">Grand Total PO Value: PKR {_fmt(grand_po_value)}</div>
 
-  <table style="width:100%;border-top:2px solid #1F3166;padding-top:8px;margin-top:4px;">
-    <tr>
-      <td style="font-size:14px;font-weight:bold;text-align:right;">
-        Grand Total PO Value: PKR {_fmt(grand_po_value)}
-      </td>
-    </tr>
-  </table>
-
-  <br>
-  <p>Regards,<br><strong>PTP</strong></p>
-  <p style="font-size:11px;color:#999;">
-    This is an automated alert generated by PTP AI. Please do not reply to this email.
-  </p>
-
+    <br>
+    <p>Regards,<br><strong>PTP</strong></p>
+    <p class="footer-note">This is an automated alert generated by PTP AI. Please do not reply to this email.</p>
+  </div>
 </body>
 </html>"""
 
@@ -560,7 +593,7 @@ def send_unapproved_po_alerts():
         # If no MRN rows yet for this item, show a placeholder so the item still appears
         if not mrn_rows:
             mrn_rows = [{
-                "mrn_no":   "—",
+                "mrn_no":   "-",
                 "mrn_date": row["po_date"],
                 "mrn_qty":  0.0,
                 "unit":     row["unit"],
