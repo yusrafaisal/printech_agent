@@ -56,6 +56,7 @@ logger = logging.getLogger(__name__)
 # ── Recipients ────────────────────────────────────────────────────────────────
 TESTING = [
     {"name": "Yusra Faisal", "email": "yusra.faisal@printechpackages.com"},
+    {"name": "Basit Shakeel", "email": "erp.support@printechpackages.com"},
 ]
 
 # MUHAMMAD  = {"name": "Muhammad Bin Sharif", "email": "bin.shareef@printechpackages.com"}
@@ -411,7 +412,8 @@ def _build_email_html(
     .po-amount-cell {{ text-align: right; font-size: 15px; font-weight: 700; color: #1a1f33; }}
     .po-meta {{ font-size: 12.5px; color: #6b7280; margin-top: 4px; }}
     .po-meta .dot {{ margin: 0 6px; color: #c3c7d0; }}
-    .table-scroll {{ overflow-x: auto; -webkit-overflow-scrolling: touch; }}
+    .table-scroll {{ overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; -ms-overflow-style: none; }}
+    .table-scroll::-webkit-scrollbar {{ display: none; height: 0; }}
     table.item-table {{ border-collapse: collapse; width: 100%; min-width: 780px; font-size: 13px; }}
     table.item-table thead tr {{ background-color: #f1f2f5; }}
     table.item-table th {{ padding: 9px 10px; text-align: left; color: #44485a; font-weight: 600; border-bottom: 1px solid #dfe2e8; white-space: nowrap; }}
