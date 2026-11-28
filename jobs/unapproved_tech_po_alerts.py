@@ -281,6 +281,7 @@ def _parse_tech_po_log(filepath: str, cutoff_date) -> list[dict]:
             "amount":      _fv(row, 10),
             "nature":      _sv(row, 16),
             "item_type":   _sv(row, 17),
+            "machine":     _sv(row, 19),
         })
 
     return rows
@@ -291,17 +292,17 @@ def _parse_tech_po_log(filepath: str, cutoff_date) -> list[dict]:
 # ══════════════════════════════════════════════════════════════════════════════
 
 def _fmt(n) -> str:
-    if n is None: return "—"
+    if n is None: return "-"
     try: return f"{int(round(float(n))):,}"
-    except Exception: return "—"
+    except Exception: return "-"
 
 def _fmtf(n) -> str:
-    if n is None: return "—"
+    if n is None: return "-"
     try:
         v = float(n)
         s = f"{v:,.2f}".rstrip("0").rstrip(".")
         return s
-    except Exception: return "—"
+    except Exception: return "-"
 
 UNIT_LABELS = {
     "PT1":    "PT-1 (Plant 1)",
@@ -322,92 +323,109 @@ def _build_email_html(
     """
     po_groups: one dict per PO No.:
       { po_no, supplier, po_date, days_pending, total_amount, items:[...] }
+
+    Mobile-responsive: each item renders as a stacked "card" of label/value
+    rows instead of a wide table, so it reads fine on the Outlook phone app
+    where wide tables force horizontal scrolling. Uses fluid widths (no
+    fixed px table widths) and larger tap-friendly spacing.
     """
     grand_total = sum(g["total_amount"] for g in po_groups)
     unit_label  = UNIT_LABELS.get(unit, unit)
     po_blocks   = ""
 
+    def _field(label, value, bold=False, color=None):
+        style = "padding:4px 0;font-size:12.5px;"
+        if color:
+            style += f"color:{color};"
+        val_style = "font-weight:bold;" if bold else ""
+        return f"""
+        <tr>
+          <td style="{style}color:#666;width:38%;vertical-align:top;">{label}</td>
+          <td style="{style}{val_style}vertical-align:top;">{value}</td>
+        </tr>"""
+
     for g in po_groups:
-        item_rows = ""
+        item_cards = ""
         for it in g["items"]:
-            item_rows += f"""
-            <tr>
-              <td style="padding:5px 8px;border:1px solid #ddd;">{it["item_code"]}</td>
-              <td style="padding:5px 8px;border:1px solid #ddd;">{it["item_desc"]}</td>
-              <td style="padding:5px 8px;border:1px solid #ddd;">{it["cost_center"]}</td>
-              <td style="padding:5px 8px;border:1px solid #ddd;text-align:right;">{_fmtf(it["po_qty"])} {it["uom"]}</td>
-              <td style="padding:5px 8px;border:1px solid #ddd;text-align:right;">{_fmtf(it["mrn_qty"])}</td>
-              <td style="padding:5px 8px;border:1px solid #ddd;text-align:right;">{_fmtf(it["bal_qty"])}</td>
-              <td style="padding:5px 8px;border:1px solid #ddd;text-align:right;">{_fmt(it["rate"])}</td>
-              <td style="padding:5px 8px;border:1px solid #ddd;text-align:right;font-weight:bold;">PKR {_fmt(it["amount"])}</td>
-              <td style="padding:5px 8px;border:1px solid #ddd;">{it["nature"]}</td>
-            </tr>"""
+            rows = ""
+            rows += _field("Item Code", it["item_code"])
+            rows += _field("Item Description", it["item_desc"])
+            rows += _field("Cost Center", it["cost_center"])
+            rows += _field("Item Type", it["item_type"] or "-")
+            rows += _field("Machine", it["machine"] or "-")
+            rows += _field("PO Qty", f'{_fmtf(it["po_qty"])} {it["uom"]}')
+            rows += _field("MRN Qty", _fmtf(it["mrn_qty"]))
+            rows += _field("Bal. Qty", _fmtf(it["bal_qty"]))
+            rows += _field("Rate", _fmt(it["rate"]))
+            rows += _field("Amount (PKR)", f'PKR {_fmt(it["amount"])}', bold=True)
+            rows += _field("Nature", it["nature"] or "-")
+
+            item_cards += f"""
+            <table width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e0e0e0;border-radius:6px;margin-bottom:10px;padding:10px 12px;">
+              {rows}
+            </table>"""
 
         days_color = "#c0392b" if g["days_pending"] >= 5 else "#e67e22"
 
         po_blocks += f"""
-        <div style="margin-bottom:28px;">
-          <table style="width:100%;border-collapse:collapse;margin-bottom:6px;">
-            <tr>
-              <td style="font-size:13px;">
-                <strong>P.O. No.:</strong> {g["po_no"]} &nbsp;|&nbsp;
-                <strong>Supplier:</strong> {g["supplier"] or "—"} &nbsp;|&nbsp;
-                <strong>PO Date:</strong> {g["po_date"].strftime("%d/%m/%Y")} &nbsp;|&nbsp;
-                <strong style="color:{days_color};">
-                  Pending: {g["days_pending"]} day{"s" if g["days_pending"] != 1 else ""}
-                </strong>
-              </td>
-              <td style="text-align:right;font-size:13px;">
-                <strong>PO Amount: PKR {_fmt(g["total_amount"])}</strong>
-              </td>
-            </tr>
-          </table>
-          <table style="border-collapse:collapse;width:100%;font-size:12px;">
-            <thead>
-              <tr style="background-color:#1F3166;color:#fff;">
-                <th style="padding:6px 8px;border:1px solid #ccc;text-align:left;">Item Code</th>
-                <th style="padding:6px 8px;border:1px solid #ccc;text-align:left;">Item Description</th>
-                <th style="padding:6px 8px;border:1px solid #ccc;text-align:left;">Cost Center</th>
-                <th style="padding:6px 8px;border:1px solid #ccc;text-align:right;">PO Qty</th>
-                <th style="padding:6px 8px;border:1px solid #ccc;text-align:right;">MRN Qty</th>
-                <th style="padding:6px 8px;border:1px solid #ccc;text-align:right;">Bal. Qty</th>
-                <th style="padding:6px 8px;border:1px solid #ccc;text-align:right;">Rate</th>
-                <th style="padding:6px 8px;border:1px solid #ccc;text-align:right;">Amount (PKR)</th>
-                <th style="padding:6px 8px;border:1px solid #ccc;text-align:left;">Nature</th>
-              </tr>
-            </thead>
-            <tbody>{item_rows}
-            </tbody>
-          </table>
-        </div>"""
+        <table width="100%" cellpadding="0" cellspacing="0" style="margin-bottom:24px;">
+          <tr>
+            <td style="background-color:#1F3166;color:#fff;padding:10px 14px;border-radius:6px 6px 0 0;font-size:13px;">
+              <strong>P.O. No.: {g["po_no"]}</strong><br>
+              <span style="font-size:12px;">Supplier: {g["supplier"] or "-"}</span><br>
+              <span style="font-size:12px;">PO Date: {g["po_date"].strftime("%d/%m/%Y")} &nbsp;|&nbsp;
+                <span style="color:#ffd9a0;">Pending: {g["days_pending"]} day{"s" if g["days_pending"] != 1 else ""}</span>
+              </span><br>
+              <span style="font-size:13px;font-weight:bold;">PO Amount: PKR {_fmt(g["total_amount"])}</span>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:12px 10px;border:1px solid #e0e0e0;border-top:none;border-radius:0 0 6px 6px;">
+              {item_cards}
+            </td>
+          </tr>
+        </table>"""
 
     return f"""
 <html>
-<body style="font-family:Arial,sans-serif;font-size:13px;color:#333;line-height:1.7;padding:28px;">
-
-  <p>Dear <strong>{recipient_name}</strong>,</p>
-
-  <p>The following <strong>{len(po_groups)} Purchase Order{"s" if len(po_groups) != 1 else ""}</strong>
-  for <strong>{unit_label}</strong> — <em>{tier_label}</em> — remain
-  <strong style="color:#c0392b;">Un-Approved</strong> for 3 or more days as on
-  <strong>{as_on}</strong>. Kindly review and approve at your earliest.</p>
-
-  {po_blocks}
-
-  <table style="width:100%;border-top:2px solid #1F3166;padding-top:8px;margin-top:4px;">
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+</head>
+<body style="font-family:Arial,Helvetica,sans-serif;font-size:13px;color:#333;line-height:1.6;margin:0;padding:0;background-color:#f4f4f4;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="background-color:#f4f4f4;padding:16px 0;">
     <tr>
-      <td style="font-size:14px;font-weight:bold;text-align:right;">
-        Grand Total: PKR {_fmt(grand_total)}
+      <td align="center">
+        <table width="100%" cellpadding="0" cellspacing="0" style="max-width:640px;background-color:#ffffff;padding:20px;border-radius:8px;">
+          <tr>
+            <td>
+              <p>Dear <strong>{recipient_name}</strong>,</p>
+
+              <p>The following <strong>{len(po_groups)} Purchase Order{"s" if len(po_groups) != 1 else ""}</strong>
+              for <strong>{unit_label}</strong> - <em>{tier_label}</em> - remain
+              <strong style="color:#c0392b;">Un-Approved</strong> for 3 or more days as on
+              <strong>{as_on}</strong>. Kindly review and approve at your earliest.</p>
+
+              {po_blocks}
+
+              <table width="100%" cellpadding="0" cellspacing="0" style="border-top:2px solid #1F3166;padding-top:8px;margin-top:4px;">
+                <tr>
+                  <td style="font-size:14px;font-weight:bold;text-align:right;">
+                    Grand Total: PKR {_fmt(grand_total)}
+                  </td>
+                </tr>
+              </table>
+
+              <br>
+              <p>Regards,<br><strong>PTP</strong></p>
+              <p style="font-size:11px;color:#999;">
+                This is an automated alert generated by PTP AI. Please do not reply to this email.
+              </p>
+            </td>
+          </tr>
+        </table>
       </td>
     </tr>
   </table>
-
-  <br>
-  <p>Regards,<br><strong>PTP</strong></p>
-  <p style="font-size:11px;color:#999;">
-    This is an automated alert generated by PTP AI. Please do not reply to this email.
-  </p>
-
 </body>
 </html>"""
 
