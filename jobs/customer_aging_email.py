@@ -111,6 +111,43 @@ CUSTOMER_CODE_PATTERN = re.compile(r'^(AC\d+)\s*-\s*(.+)$')
 # ]
 
 
+# CUSTOMER_RECIPIENTS = [
+#     {
+#         "display_name": "National Food",
+#         "match": "NATIONAL FOODS LIMITED",
+#         "to": ["muneeb.saleem@printechpackages.com"],
+#         "cc": [
+#             "ali.raza@printechpackages.com",
+#             "babar.rehman@printechpackages.com",
+#             "erp.support@printechpackages.com",
+#             "yusra.faisal@printechpackages.com",
+#         ],
+#     },
+#     {
+#         "display_name": "Mondelez",
+#         "match": "MONDELEZ INTERNATIONAL",
+#         "to": ["muneeb.saleem@printechpackages.com"],
+#         "cc": [
+#             "ali.raza@printechpackages.com",
+#             "babar.rehman@printechpackages.com",
+#             "erp.support@printechpackages.com",
+#             "yusra.faisal@printechpackages.com",
+#         ],
+#     },
+#     {
+#         "display_name": "Fine Daily",
+#         "match": "FINE DAILY PVT LTD",
+#         "to": ["muneeb.saleem@printechpackages.com"],
+#         "cc": [
+#            "ali.raza@printechpackages.com",
+#             "babar.rehman@printechpackages.com",
+#             "erp.support@printechpackages.com",
+#             "yusra.faisal@printechpackages.com",
+#         ],
+#     },
+# ]
+
+
 CUSTOMER_RECIPIENTS = [
     {
         "display_name": "National Food",
@@ -243,7 +280,7 @@ def _build_email_body(customer_display_name: str, rows: list) -> str:
             <td style="border:1px solid #333;padding:6px;text-align:center;">{i}</td>
             <td style="border:1px solid #333;padding:6px;text-align:center;">{r.get('invoice_date') or ''}</td>
             <td style="border:1px solid #333;padding:6px;text-align:center;">{r.get('invoice_no','')}</td>
-            <td style="border:1px solid #333;padding:6px;text-align:right;">{(r.get('overdue_amount') or 0):,.2f}</td>
+            <td style="border:1px solid #333;padding:6px;text-align:right;">{(r.get('overdue_amount') or 0):,.0f}</td>
             <td style="border:1px solid #333;padding:6px;text-align:center;">{int(r.get('credit_days')) if r.get('credit_days') is not None else ''}</td>
             <td style="border:1px solid #333;padding:6px;text-align:center;">{int(r.get('due_days'))}</td>
           </tr>"""
@@ -270,7 +307,7 @@ def _build_email_body(customer_display_name: str, rows: list) -> str:
     {table_rows}
     <tr style="font-weight:bold;">
       <td colspan="3" style="border:1px solid #333;padding:6px;text-align:center;">Total Overdue Amount</td>
-      <td style="border:1px solid #333;padding:6px;text-align:right;">{total:,.2f}</td>
+      <td style="border:1px solid #333;padding:6px;text-align:right;">{total:,.0f}</td>
       <td style="border:1px solid #333;padding:6px;"></td>
       <td style="border:1px solid #333;padding:6px;"></td>
     </tr>
