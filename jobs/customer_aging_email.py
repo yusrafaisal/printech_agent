@@ -111,81 +111,42 @@ CUSTOMER_CODE_PATTERN = re.compile(r'^(AC\d+)\s*-\s*(.+)$')
 # ]
 
 
-# CUSTOMER_RECIPIENTS = [
-#     {
-#         "display_name": "National Food",
-#         "match": "NATIONAL FOODS LIMITED",
-#         "to": ["muneeb.saleem@printechpackages.com"],
-#         "cc": [
-#             "ali.raza@printechpackages.com",
-#             "babar.rehman@printechpackages.com",
-#             "erp.support@printechpackages.com",
-#             "yusra.faisal@printechpackages.com",
-#         ],
-#     },
-#     {
-#         "display_name": "Mondelez",
-#         "match": "MONDELEZ INTERNATIONAL",
-#         "to": ["muneeb.saleem@printechpackages.com"],
-#         "cc": [
-#             "ali.raza@printechpackages.com",
-#             "babar.rehman@printechpackages.com",
-#             "erp.support@printechpackages.com",
-#             "yusra.faisal@printechpackages.com",
-#         ],
-#     },
-#     {
-#         "display_name": "Fine Daily",
-#         "match": "FINE DAILY PVT LTD",
-#         "to": ["muneeb.saleem@printechpackages.com"],
-#         "cc": [
-#            "ali.raza@printechpackages.com",
-#             "babar.rehman@printechpackages.com",
-#             "erp.support@printechpackages.com",
-#             "yusra.faisal@printechpackages.com",
-#         ],
-#     },
-# ]
-
-
 CUSTOMER_RECIPIENTS = [
     {
         "display_name": "National Food",
         "match": "NATIONAL FOODS LIMITED",
-        # "to": ["muneeb.saleem@printechpackages.com"],
-        "to": ["yusra.faisal@printechpackages.com"],
+        "to": ["muneeb.saleem@printechpackages.com"],
         "cc": [
-            # "ali.raza@printechpackages.com",
-            # "babar.rehman@printechpackages.com",
-            # "erp.support@printechpackages.com",
-            # "yusra.faisal@printechpackages.com",
+            "ali.raza@printechpackages.com",
+            "babar.rehman@printechpackages.com",
+            "erp.support@printechpackages.com",
+            "yusra.faisal@printechpackages.com",
         ],
     },
     {
         "display_name": "Mondelez",
         "match": "MONDELEZ INTERNATIONAL",
-        # "to": ["muneeb.saleem@printechpackages.com"],
-        "to": ["yusra.faisal@printechpackages.com"],
+        "to": ["muneeb.saleem@printechpackages.com"],
         "cc": [
-            # "ali.raza@printechpackages.com",
-            # "babar.rehman@printechpackages.com",
-            # "erp.support@printechpackages.com",
-            # "yusra.faisal@printechpackages.com",
+            "ali.raza@printechpackages.com",
+            "babar.rehman@printechpackages.com",
+            "erp.support@printechpackages.com",
+            "yusra.faisal@printechpackages.com",
         ],
     },
     {
         "display_name": "Fine Daily",
         "match": "FINE DAILY PVT LTD",
-        # "to": ["muneeb.saleem@printechpackages.com"],
-        "to": ["yusra.faisal@printechpackages.com"],
+        "to": ["muneeb.saleem@printechpackages.com"],
         "cc": [
-           # "ali.raza@printechpackages.com",
-            # "babar.rehman@printechpackages.com",
-            # "erp.support@printechpackages.com",
-            # "yusra.faisal@printechpackages.com",
+           "ali.raza@printechpackages.com",
+            "babar.rehman@printechpackages.com",
+            "erp.support@printechpackages.com",
+            "yusra.faisal@printechpackages.com",
         ],
     },
 ]
+
 
 def _to_num(v):
     if v is None:

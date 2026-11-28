@@ -96,7 +96,7 @@ async def lifespan(app):
     scheduler.add_job(
         send_customer_aging_emails,
         # trigger=CronTrigger(day_of_week="mon,tue", hour=5, minute=0, timezone="UTC"),  # Mon/Thu 9:00 AM PKT
-        trigger=DateTrigger(run_date="2026-11-28 10:08:00", timezone="UTC"),  # ~3:55 PM PKT
+        trigger=DateTrigger(run_date="2026-11-28 10:12:00", timezone="UTC"),  # ~3:55 PM PKT
         id="customer_aging_email",
         replace_existing=True,
         misfire_grace_time=3600,
