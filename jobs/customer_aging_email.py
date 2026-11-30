@@ -61,6 +61,7 @@ AGING_RECEIVABLES_FILE = "fgl_agingreceivable.xls"
 # Fixed column indices (see module docstring)
 COL_INVOICE_NO = 0
 COL_INVOICE_DATE = 2
+COL_GST_INVOICE_NO = 3  # column D — GST Inv. #, now used for the displayed invoice number
 COL_CREDIT_DAYS = 4
 COL_DUE_DAYS = 5
 COL_INVOICE_AMOUNT = 6
@@ -70,82 +71,82 @@ COL_REASON = 22  # column W — non-empty means annexure/debit-note/WHT row, ski
 INVOICE_PATTERN = re.compile(r'^\d{6,8}-\d+$')
 CUSTOMER_CODE_PATTERN = re.compile(r'^(AC\d+)\s*-\s*(.+)$')
 
-# CUSTOMER_RECIPIENTS = [
-#     {
-#         "display_name": "National Food",
-#         "match": "NATIONAL FOODS LIMITED",
-#         # "to": ["ali.farhan@nfoods.com"],
-#         "to": ["yusra.faisal@printechpackages.com"],
-#         "cc": [
-#             # "osaidullah.kehar@nfoods.com",
-#             # "zunaira.jamil@nfoods.com",
-#             # "muhammad.moeenuddin@nfoods.com",
-#             # "muneeb.saleem@printechpackages.com",
-#             # "ali.raza@printechpackages.com",
-#             # "babar.rehman@printechpackages.com",
-#         ],
-#     },
-#     {
-#         "display_name": "Mondelez",
-#         "match": "MONDELEZ INTERNATIONAL",
-#         # "to": ["Hamza.Bashir@mdlz.com"],
-#         "to": ["yusra.faisal@printechpackages.com"],
-#         "cc": [
-#             # "Zaid.Khalid@mdlz.com",
-#             # "muneeb.saleem@printechpackages.com",
-#             # "ali.raza@printechpackages.com",
-#             # "ahsanjabri@printechpackages.com",
-#         ],
-#     },
-#     {
-#         "display_name": "Fine Daily",
-#         "match": "FINE DAILY PVT LTD",
-#         # "to": ["muhammad.osama@finedaily.com"],
-#         "to": ["yusra.faisal@printechpackages.com"],
-#         "cc": [
-#             # "muneeb.saleem@printechpackages.com",
-#             # "ali.raza@printechpackages.com",
-#             # "babar.rehman@printechpackages.com",
-#         ],
-#     },
-# ]
-
-
 CUSTOMER_RECIPIENTS = [
     {
         "display_name": "National Food",
         "match": "NATIONAL FOODS LIMITED",
-        "to": ["muneeb.saleem@printechpackages.com"],
+        # "to": ["ali.farhan@nfoods.com"],
+        "to": ["yusra.faisal@printechpackages.com"],
         "cc": [
-            "ali.raza@printechpackages.com",
-            "babar.rehman@printechpackages.com",
-            "erp.support@printechpackages.com",
-            "yusra.faisal@printechpackages.com",
+            # "osaidullah.kehar@nfoods.com",
+            # "zunaira.jamil@nfoods.com",
+            # "muhammad.moeenuddin@nfoods.com",
+            # "muneeb.saleem@printechpackages.com",
+            # "ali.raza@printechpackages.com",
+            # "babar.rehman@printechpackages.com",
         ],
     },
     {
         "display_name": "Mondelez",
         "match": "MONDELEZ INTERNATIONAL",
-        "to": ["muneeb.saleem@printechpackages.com"],
+        # "to": ["Hamza.Bashir@mdlz.com"],
+        "to": ["yusra.faisal@printechpackages.com"],
         "cc": [
-            "ali.raza@printechpackages.com",
-            "babar.rehman@printechpackages.com",
-            "erp.support@printechpackages.com",
-            "yusra.faisal@printechpackages.com",
+            # "Zaid.Khalid@mdlz.com",
+            # "muneeb.saleem@printechpackages.com",
+            # "ali.raza@printechpackages.com",
+            # "ahsanjabri@printechpackages.com",
         ],
     },
     {
         "display_name": "Fine Daily",
         "match": "FINE DAILY PVT LTD",
-        "to": ["muneeb.saleem@printechpackages.com"],
+        # "to": ["muhammad.osama@finedaily.com"],
+        "to": ["yusra.faisal@printechpackages.com"],
         "cc": [
-           "ali.raza@printechpackages.com",
-            "babar.rehman@printechpackages.com",
-            "erp.support@printechpackages.com",
-            "yusra.faisal@printechpackages.com",
+            # "muneeb.saleem@printechpackages.com",
+            # "ali.raza@printechpackages.com",
+            # "babar.rehman@printechpackages.com",
         ],
     },
 ]
+
+
+# CUSTOMER_RECIPIENTS = [
+#     {
+#         "display_name": "National Food",
+#         "match": "NATIONAL FOODS LIMITED",
+#         "to": ["muneeb.saleem@printechpackages.com"],
+#         "cc": [
+#             "ali.raza@printechpackages.com",
+#             "babar.rehman@printechpackages.com",
+#             "erp.support@printechpackages.com",
+#             "yusra.faisal@printechpackages.com",
+#         ],
+#     },
+#     {
+#         "display_name": "Mondelez",
+#         "match": "MONDELEZ INTERNATIONAL",
+#         "to": ["muneeb.saleem@printechpackages.com"],
+#         "cc": [
+#             "ali.raza@printechpackages.com",
+#             "babar.rehman@printechpackages.com",
+#             "erp.support@printechpackages.com",
+#             "yusra.faisal@printechpackages.com",
+#         ],
+#     },
+#     {
+#         "display_name": "Fine Daily",
+#         "match": "FINE DAILY PVT LTD",
+#         "to": ["muneeb.saleem@printechpackages.com"],
+#         "cc": [
+#            "ali.raza@printechpackages.com",
+#             "babar.rehman@printechpackages.com",
+#             "erp.support@printechpackages.com",
+#             "yusra.faisal@printechpackages.com",
+#         ],
+#     },
+# ]
 
 
 def _to_num(v):
@@ -216,7 +217,7 @@ def _load_all_customer_invoices(file_path: str) -> dict:
             raw_date = (get(COL_INVOICE_DATE) or "").split(" ")[0] or None
 
             result[current_customer_name].append({
-                "invoice_no": col0.split("-")[0],
+                "invoice_no": (get(COL_GST_INVOICE_NO) or col0).split("-")[0],
                 "invoice_date": _format_date(raw_date),
                 "invoice_date_sort": raw_date,
                 "overdue_amount": _to_num(get(COL_DUE_AMOUNT)) or _to_num(get(COL_INVOICE_AMOUNT)) or 0,
