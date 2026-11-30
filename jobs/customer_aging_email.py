@@ -71,82 +71,82 @@ COL_REASON = 22  # column W — non-empty means annexure/debit-note/WHT row, ski
 INVOICE_PATTERN = re.compile(r'^\d{6,8}-\d+$')
 CUSTOMER_CODE_PATTERN = re.compile(r'^(AC\d+)\s*-\s*(.+)$')
 
-CUSTOMER_RECIPIENTS = [
-    {
-        "display_name": "National Food",
-        "match": "NATIONAL FOODS LIMITED",
-        # "to": ["ali.farhan@nfoods.com"],
-        "to": ["yusra.faisal@printechpackages.com"],
-        "cc": [
-            # "osaidullah.kehar@nfoods.com",
-            # "zunaira.jamil@nfoods.com",
-            # "muhammad.moeenuddin@nfoods.com",
-            # "muneeb.saleem@printechpackages.com",
-            # "ali.raza@printechpackages.com",
-            # "babar.rehman@printechpackages.com",
-        ],
-    },
-    {
-        "display_name": "Mondelez",
-        "match": "MONDELEZ INTERNATIONAL",
-        # "to": ["Hamza.Bashir@mdlz.com"],
-        "to": ["yusra.faisal@printechpackages.com"],
-        "cc": [
-            # "Zaid.Khalid@mdlz.com",
-            # "muneeb.saleem@printechpackages.com",
-            # "ali.raza@printechpackages.com",
-            # "ahsanjabri@printechpackages.com",
-        ],
-    },
-    {
-        "display_name": "Fine Daily",
-        "match": "FINE DAILY PVT LTD",
-        # "to": ["muhammad.osama@finedaily.com"],
-        "to": ["yusra.faisal@printechpackages.com"],
-        "cc": [
-            # "muneeb.saleem@printechpackages.com",
-            # "ali.raza@printechpackages.com",
-            # "babar.rehman@printechpackages.com",
-        ],
-    },
-]
-
-
 # CUSTOMER_RECIPIENTS = [
 #     {
 #         "display_name": "National Food",
 #         "match": "NATIONAL FOODS LIMITED",
-#         "to": ["muneeb.saleem@printechpackages.com"],
+#         # "to": ["ali.farhan@nfoods.com"],
+#         "to": ["yusra.faisal@printechpackages.com"],
 #         "cc": [
-#             "ali.raza@printechpackages.com",
-#             "babar.rehman@printechpackages.com",
-#             "erp.support@printechpackages.com",
-#             "yusra.faisal@printechpackages.com",
+#             # "osaidullah.kehar@nfoods.com",
+#             # "zunaira.jamil@nfoods.com",
+#             # "muhammad.moeenuddin@nfoods.com",
+#             # "muneeb.saleem@printechpackages.com",
+#             # "ali.raza@printechpackages.com",
+#             # "babar.rehman@printechpackages.com",
 #         ],
 #     },
 #     {
 #         "display_name": "Mondelez",
 #         "match": "MONDELEZ INTERNATIONAL",
-#         "to": ["muneeb.saleem@printechpackages.com"],
+#         # "to": ["Hamza.Bashir@mdlz.com"],
+#         "to": ["yusra.faisal@printechpackages.com"],
 #         "cc": [
-#             "ali.raza@printechpackages.com",
-#             "babar.rehman@printechpackages.com",
-#             "erp.support@printechpackages.com",
-#             "yusra.faisal@printechpackages.com",
+#             # "Zaid.Khalid@mdlz.com",
+#             # "muneeb.saleem@printechpackages.com",
+#             # "ali.raza@printechpackages.com",
+#             # "ahsanjabri@printechpackages.com",
 #         ],
 #     },
 #     {
 #         "display_name": "Fine Daily",
 #         "match": "FINE DAILY PVT LTD",
-#         "to": ["muneeb.saleem@printechpackages.com"],
+#         # "to": ["muhammad.osama@finedaily.com"],
+#         "to": ["yusra.faisal@printechpackages.com"],
 #         "cc": [
-#            "ali.raza@printechpackages.com",
-#             "babar.rehman@printechpackages.com",
-#             "erp.support@printechpackages.com",
-#             "yusra.faisal@printechpackages.com",
+#             # "muneeb.saleem@printechpackages.com",
+#             # "ali.raza@printechpackages.com",
+#             # "babar.rehman@printechpackages.com",
 #         ],
 #     },
 # ]
+
+
+CUSTOMER_RECIPIENTS = [
+    {
+        "display_name": "National Food",
+        "match": "NATIONAL FOODS LIMITED",
+        "to": ["muneeb.saleem@printechpackages.com"],
+        "cc": [
+            "ali.raza@printechpackages.com",
+            "babar.rehman@printechpackages.com",
+            "erp.support@printechpackages.com",
+            "yusra.faisal@printechpackages.com",
+        ],
+    },
+    {
+        "display_name": "Mondelez",
+        "match": "MONDELEZ INTERNATIONAL",
+        "to": ["muneeb.saleem@printechpackages.com"],
+        "cc": [
+            "ali.raza@printechpackages.com",
+            "babar.rehman@printechpackages.com",
+            "erp.support@printechpackages.com",
+            "yusra.faisal@printechpackages.com",
+        ],
+    },
+    {
+        "display_name": "Fine Daily",
+        "match": "FINE DAILY PVT LTD",
+        "to": ["muneeb.saleem@printechpackages.com"],
+        "cc": [
+           "ali.raza@printechpackages.com",
+            "babar.rehman@printechpackages.com",
+            "erp.support@printechpackages.com",
+            "yusra.faisal@printechpackages.com",
+        ],
+    },
+]
 
 
 def _to_num(v):
