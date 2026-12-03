@@ -337,6 +337,9 @@ def _build_email_html(
     for g in po_groups:
         item_rows = ""
         for it in g["items"]:
+            # MRN Total = MRN Qty × Rate (the "Amount" column from the ERP file
+            # is the PO total — PO Qty × Rate — not an MRN figure, so it's not used here).
+            mrn_total = it["mrn_qty"] * it["rate"]
             item_rows += f"""
             <tr>
               <td class="cell">{it["item_code"]}</td>
@@ -348,8 +351,28 @@ def _build_email_html(
               <td class="cell num">{_fmtf(it["mrn_qty"])}</td>
               <td class="cell num">{_fmtf(it["bal_qty"])}</td>
               <td class="cell num">{_fmt(it["rate"])}</td>
-              <td class="cell num" style="font-weight:bold;">PKR {_fmt(it["amount"])}</td>
+              <td class="cell num" style="font-weight:bold;">PKR {_fmt(mrn_total)}</td>
               <td class="cell">{it["nature"] or "-"}</td>
+            </tr>"""
+
+        # Column totals for this PO.
+        po_qty_total  = sum(it["po_qty"] for it in g["items"])
+        mrn_qty_total = sum(it["mrn_qty"] for it in g["items"])
+        bal_qty_total = sum(it["bal_qty"] for it in g["items"])
+        mrn_total_total = sum(it["mrn_qty"] * it["rate"] for it in g["items"])
+
+        item_rows += f"""
+            <tr class="totals-row">
+              <td class="cell" colspan="2">Total</td>
+              <td class="cell"></td>
+              <td class="cell"></td>
+              <td class="cell"></td>
+              <td class="cell num">{_fmtf(po_qty_total)}</td>
+              <td class="cell num">{_fmtf(mrn_qty_total)}</td>
+              <td class="cell num">{_fmtf(bal_qty_total)}</td>
+              <td class="cell"></td>
+              <td class="cell num">PKR {_fmt(mrn_total_total)}</td>
+              <td class="cell"></td>
             </tr>"""
 
         days_color = "#9a5b00" if g["days_pending"] >= 5 else "#8a6d00"
@@ -366,7 +389,7 @@ def _build_email_html(
                   </tr>
                 </table>
                 <div class="po-meta">
-                  <span>{g["supplier"] or "-"}</span>
+                  <span class="supplier">{g["supplier"] or "-"}</span>
                   <span class="dot">&bull;</span>
                   <span>{g["po_date"].strftime("%d/%m/%Y")}</span>
                   <span class="dot">&bull;</span>
@@ -388,7 +411,7 @@ def _build_email_html(
                   <th>MRN Qty</th>
                   <th>Bal. Qty</th>
                   <th>Rate</th>
-                  <th>Amount (PKR)</th>
+                  <th>MRN Total (PKR)</th>
                   <th>Nature</th>
                 </tr>
               </thead>
@@ -412,6 +435,8 @@ def _build_email_html(
     .po-amount-cell {{ text-align: right; font-size: 15px; font-weight: 700; color: #1a1f33; }}
     .po-meta {{ font-size: 12.5px; color: #6b7280; margin-top: 4px; }}
     .po-meta .dot {{ margin: 0 6px; color: #c3c7d0; }}
+    .po-meta .supplier {{ font-weight: 700; color: #2b2f3a; }}
+    tr.totals-row td {{ border-top: 2px solid #2c3e6e; background-color: #f1f2f5; font-weight: 700; }}
     .table-scroll {{ overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; -ms-overflow-style: none; }}
     .table-scroll::-webkit-scrollbar {{ display: none; height: 0; }}
     table.item-table {{ border-collapse: collapse; width: 100%; min-width: 780px; font-size: 13px; }}

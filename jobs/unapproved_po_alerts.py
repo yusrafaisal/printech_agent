@@ -390,6 +390,27 @@ def _build_email_html(recipient_name: str, po_groups: list[dict], as_on: str) ->
                   <td class="cell num" style="font-weight:bold;">PKR {_fmt(mrn["total"])}</td>
                 </tr>"""
 
+        # Column totals for this PO: PO Qty & Bal Qty summed per item (once each,
+        # since they're repeated across an item's MRN rows); MRN Qty & MRN Total
+        # summed across every MRN receipt line.
+        po_qty_total  = sum(it["po_qty"] for it in g["items"])
+        bal_qty_total = sum(it["bal_qty"] for it in g["items"])
+        mrn_qty_total   = sum(mrn["mrn_qty"] for it in g["items"] for mrn in it["mrn_rows"])
+        mrn_amount_total = sum(mrn["total"] for it in g["items"] for mrn in it["mrn_rows"])
+
+        item_rows += f"""
+                <tr class="totals-row">
+                  <td class="cell" colspan="2">Total</td>
+                  <td class="cell num">{_fmtf(po_qty_total)}</td>
+                  <td class="cell"></td>
+                  <td class="cell num">{_fmtf(bal_qty_total)}</td>
+                  <td class="cell"></td>
+                  <td class="cell"></td>
+                  <td class="cell num">{_fmtf(mrn_qty_total)}</td>
+                  <td class="cell"></td>
+                  <td class="cell num">PKR {_fmt(mrn_amount_total)}</td>
+                </tr>"""
+
         days_color = "#9a5b00" if g["days_pending"] >= 5 else "#8a6d00"
 
         po_blocks += f"""
@@ -404,7 +425,7 @@ def _build_email_html(recipient_name: str, po_groups: list[dict], as_on: str) ->
                   </tr>
                 </table>
                 <div class="po-meta">
-                  <span>{g["supplier"] or "-"}</span>
+                  <span class="supplier">{g["supplier"] or "-"}</span>
                   <span class="dot">&bull;</span>
                   <span>{g["po_date"].strftime("%d/%m/%Y")}</span>
                   <span class="dot">&bull;</span>
@@ -426,7 +447,7 @@ def _build_email_html(recipient_name: str, po_groups: list[dict], as_on: str) ->
                   <th>MRN Date</th>
                   <th>MRN Qty</th>
                   <th>Rate</th>
-                  <th>Total (PKR)</th>
+                  <th>MRN Total (PKR)</th>
                 </tr>
               </thead>
               <tbody>{item_rows}
@@ -449,6 +470,8 @@ def _build_email_html(recipient_name: str, po_groups: list[dict], as_on: str) ->
     .po-amount-cell {{ text-align: right; font-size: 15px; font-weight: 700; color: #1a1f33; }}
     .po-meta {{ font-size: 12.5px; color: #6b7280; margin-top: 4px; }}
     .po-meta .dot {{ margin: 0 6px; color: #c3c7d0; }}
+    .po-meta .supplier {{ font-weight: 700; color: #2b2f3a; }}
+    tr.totals-row td {{ border-top: 2px solid #2c3e6e; background-color: #f1f2f5; font-weight: 700; }}
     .table-scroll {{ overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; -ms-overflow-style: none; }}
     .table-scroll::-webkit-scrollbar {{ display: none; height: 0; }}
     table.item-table {{ border-collapse: collapse; width: 100%; min-width: 780px; font-size: 13px; }}
