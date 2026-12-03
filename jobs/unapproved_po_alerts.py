@@ -617,6 +617,21 @@ def send_unapproved_po_alerts():
 
     logger.info(f"[unapproved_po_alerts] {len(po_map)} unique PO(s) to alert on.")
 
+    # ── 3b. Drop POs with rate 0 (per manager's request — not shown in email) ──
+    zero_rate_pos = [pno for pno, g in po_map.items() if g["po_value"] == 0]
+    for pno in zero_rate_pos:
+        del po_map[pno]
+
+    if zero_rate_pos:
+        logger.info(
+            f"[unapproved_po_alerts] Excluded {len(zero_rate_pos)} PO(s) with rate 0: "
+            f"{', '.join(sorted(zero_rate_pos))}"
+        )
+
+    if not po_map:
+        logger.info("[unapproved_po_alerts] All stale unapproved POs had rate 0. Nothing to send.")
+        return
+
     # ── 4. Split by threshold (PO value) ─────────────────────────────────
     waqas_pos    = [g for g in po_map.values() if g["po_value"] <  THRESHOLD_PKR]
     director_pos = [g for g in po_map.values() if g["po_value"] >= THRESHOLD_PKR]
