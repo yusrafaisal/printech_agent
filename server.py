@@ -101,18 +101,17 @@ async def lifespan(app):
         replace_existing=True,
         misfire_grace_time=3600,
     )
-    scheduler.add_job(
-        send_unapproved_po_alerts,
-        # trigger=CronTrigger(day_of_week="mon,wed", hour=10, minute=0, timezone="UTC"),  # Mon/Wed 3:00 PM PKT
-        trigger=DateTrigger(run_date="2026-12-03 12:30:00", timezone="UTC"),  # ~3:55 PM PKT
-        id="unapproved_po_alerts",
-        replace_existing=True,
-        misfire_grace_time=3600,
-    )
+    # scheduler.add_job(
+    #     send_unapproved_po_alerts,
+    #     # trigger=CronTrigger(day_of_week="mon,wed", hour=10, minute=0, timezone="UTC"),  # Mon/Wed 3:00 PM PKT
+    #     trigger=DateTrigger(run_date="2026-12-03 12:30:00", timezone="UTC"),  # ~3:55 PM PKT
+    #     id="unapproved_po_alerts",
+    #     replace_existing=True,
+    #     misfire_grace_time=3600,
+    # )
     scheduler.add_job(
         send_unapproved_tech_po_alerts,
-        # trigger=CronTrigger(day_of_week="mon,wed", hour=10, minute=0, timezone="UTC"),  # Mon/Wed 3:00 PM PKT
-        trigger=DateTrigger(run_date="2026-12-03 12:30:00", timezone="UTC"),  # ~3:55 PM PKT
+        trigger=CronTrigger(day_of_week="mon,wed,fri", hour=8, minute=0, timezone="UTC"),  # Mon/Wed 3:00 PM PKT
         id="unapproved_tech_po_alerts",
         replace_existing=True,
         misfire_grace_time=3600,

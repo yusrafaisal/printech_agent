@@ -56,18 +56,18 @@ logger = logging.getLogger(__name__)
 # ── Recipients ────────────────────────────────────────────────────────────────
 TESTING = [
     {"name": "Yusra Faisal", "email": "yusra.faisal@printechpackages.com"},
-    {"name": "Basit Shakeel", "email": "erp.support@printechpackages.com"},
+    # {"name": "Basit Shakeel", "email": "erp.support@printechpackages.com"},
 ]
 
-# MUHAMMAD  = {"name": "Muhammad Bin Sharif", "email": "bin.shareef@printechpackages.com"}
-# IRSHAD    = {"name": "Irshad Hasan",    "email": "irshad.hasan@printechpackages.com"}
-# RAFAY     = {"name": "Abdul Rafay",     "email": "rafay@printechpackages.com"}
-# ARSALAN   = {"name": "Arsalan Malik",   "email": "arsalan.malik@printechpackages.com"}
-# ALI_RAGHIB= {"name": "Ali Raghib",      "email": "ali.raza@printechpackages.com"}
-# TABISH    = {"name": "Tabish Aazmi",    "email": "tabish.aazmi@printechpackages.com"}
-# ANNUS     = {"name": "M. Annus",        "email": "m.annus@printechpackages.com"}
-# ASAD_S    = {"name": "Asad Sultan",     "email": "m.asadsultan@printechpackages.com"}
-# WAQAS     = {"name": "Syed Waqas Ali",  "email": "Waqasali@printechpackages.com"}
+MUHAMMAD  = {"name": "Muhammad Bin Sharif", "email": "bin.shareef@printechpackages.com"}
+IRSHAD    = {"name": "Irshad Hasan",    "email": "irshad.hasan@printechpackages.com"}
+RAFAY     = {"name": "Abdul Rafay",     "email": "rafay@printechpackages.com"}
+ARSALAN   = {"name": "Arsalan Malik",   "email": "arsalan.malik@printechpackages.com"}
+ALI_RAGHIB= {"name": "Ali Raghib",      "email": "ali.raza@printechpackages.com"}
+TABISH    = {"name": "Tabish Aazmi",    "email": "tabish.aazmi@printechpackages.com"}
+ANNUS     = {"name": "M. Annus",        "email": "m.annus@printechpackages.com"}
+ASAD_S    = {"name": "Asad Sultan",     "email": "m.asadsultan@printechpackages.com"}
+WAQAS     = {"name": "Syed Waqas Ali",  "email": "Waqasali@printechpackages.com"}
 # DIRECTORS = [{"name": "Anas Habib",     "email": "anas.habib@printechpackages.com"}]
 
 # Cost center prefix → unit key
@@ -87,7 +87,7 @@ APPROVAL_LAG_DAYS = 3   # 2-day buffer; fires from day 3 onward
 
 # ── Routing logic ─────────────────────────────────────────────────────────────
 
-TEST_MODE = True  # set to False to send to real recipients
+TEST_MODE = False  # set to False to send to real recipients
 
 
 def _get_recipients(unit: str, amount: float) -> list[dict]:
