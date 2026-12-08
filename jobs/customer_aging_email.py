@@ -132,36 +132,36 @@ CUSTOMER_RECIPIENTS = [
         "match": "NATIONAL FOODS LIMITED",
         # "to": ["muneeb.saleem@printechpackages.com"],
         "to": ["yusra.faisal@printechpackages.com"],
-        # "cc": [
+        "cc": [
         #     "ali.raza@printechpackages.com",
         #     "babar.rehman@printechpackages.com",
         #     "erp.support@printechpackages.com",
         #     "yusra.faisal@printechpackages.com",
-        # ],
+        ],
     },
     {
         "display_name": "Mondelez",
         "match": "MONDELEZ INTERNATIONAL",
         # "to": ["muneeb.saleem@printechpackages.com"],
         "to": ["yusra.faisal@printechpackages.com"],
-        # "cc": [
+        "cc": [
         #     "ali.raza@printechpackages.com",
         #     "babar.rehman@printechpackages.com",
         #     "erp.support@printechpackages.com",
         #     "yusra.faisal@printechpackages.com",
-        # ],
+        ],
     },
     {
         "display_name": "Fine Daily",
         "match": "FINE DAILY PVT LTD",
         # "to": ["muneeb.saleem@printechpackages.com"],
         "to": ["yusra.faisal@printechpackages.com"],
-        # "cc": [
+        "cc": [
         #    "ali.raza@printechpackages.com",
         #     "babar.rehman@printechpackages.com",
         #     "erp.support@printechpackages.com",
         #     "yusra.faisal@printechpackages.com",
-        # ],
+        ],
     },
 ]
 
