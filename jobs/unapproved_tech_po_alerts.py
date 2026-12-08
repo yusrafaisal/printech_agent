@@ -23,9 +23,12 @@ Routing rules:
     50,001 <= Amount <= 200,000   → Annus, Asad
     Amount > 200,000              → Directors
 
-  Shared Services / Power House (05-PWH, 06-SHARED SERVICES-TECH, 08-SHARED SERVICES-ADMIN):
+  Shared Services / Power House (05-PWH, 06-SHARED SERVICES-TECH):
     Amount <= 200,000             → Irshad
     Amount > 200,000              → Directors
+
+  Shared Services - Admin (08-SHARED SERVICES-ADMIN):
+    All amounts                   → Naveed
 
   IT (07-I.T.):
     Amount <= 100,000             → Waqas Ali
@@ -68,6 +71,7 @@ TABISH    = {"name": "Tabish Aazmi",    "email": "tabish.aazmi@printechpackages.
 ANNUS     = {"name": "M. Annus",        "email": "m.annus@printechpackages.com"}
 ASAD_S    = {"name": "Asad Sultan",     "email": "m.asadsultan@printechpackages.com"}
 WAQAS     = {"name": "Syed Waqas Ali",  "email": "Waqasali@printechpackages.com"}
+NAVEED    = {"name": "Naveed Shakeel",     "email": "naveedshakeel@printechpackages.com"}
 # DIRECTORS = [{"name": "Anas Habib",     "email": "anas.habib@printechpackages.com"}]
 
 # Cost center prefix → unit key
@@ -77,7 +81,7 @@ COST_CENTER_MAP = {
     "03-PT-3":                   "PT3",
     "05-PWH":                    "SHARED",
     "06-SHARED SERVICES-TECH":   "SHARED",
-    "08-SHARED SERVICES-ADMIN":  "SHARED",
+    "08-SHARED SERVICES-ADMIN":  "ADMIN",
     "07-I.T.":                   "IT",
 }
 
@@ -124,6 +128,9 @@ def _get_recipients(unit: str, amount: float) -> list[dict]:
             return [IRSHAD] + TESTING
         else:
             return DIRECTORS + TESTING
+
+    elif unit == "ADMIN":
+        return [NAVEED] + TESTING
 
     elif unit == "IT":
         if amount <= 100_000:
@@ -310,6 +317,7 @@ UNIT_LABELS = {
     "PT2":    "PT-2 (Plant 2)",
     "PT3":    "PT-3 (Plant 3)",
     "SHARED": "Shared Services / Power House",
+    "ADMIN":  "Shared Services - Admin",
     "IT":     "I.T. Purchases",
 }
 
@@ -528,6 +536,7 @@ TIER_LABELS = {
     ("PT3",    "high"):   ("> PKR 200,000",             "Amount > Rs. 200,000"),
     ("SHARED", "low"):    ("≤ PKR 200,000",            "Amount ≤ Rs. 200,000"),
     ("SHARED", "high"):   ("> PKR 200,000",             "Amount > Rs. 200,000"),
+    ("ADMIN",  "all"):    ("All Amounts",               "All Amounts"),
     ("IT",     "low"):    ("≤ PKR 100,000",            "Amount ≤ Rs. 100,000"),
     ("IT",     "high"):   ("> PKR 100,000",             "Amount > Rs. 100,000"),
 }
@@ -540,6 +549,8 @@ def _get_tier(unit: str, amount: float) -> str:
         return "high"
     elif unit == "SHARED":
         return "low" if amount <= 200_000 else "high"
+    elif unit == "ADMIN":
+        return "all"
     elif unit == "IT":
         return "low" if amount <= 100_000 else "high"
     return "high"

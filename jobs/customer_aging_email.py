@@ -26,9 +26,19 @@ Invoice numbers in the export look like "26100140-3" — the suffix after the
 dash is an internal unit code and is stripped before the number is shown
 to the customer (e.g. "26100140").
 
-"Overdue Days" shown to the customer is the raw due_days value from the
-export (NOT due_days - credit_days — that distinction is dropped per
-manager feedback; due_days already reflects how overdue the invoice is).
+"Invoice Age (Days)" (formerly labeled "Overdue Days") shown to the
+customer is the raw due_days value from the export (NOT due_days -
+credit_days — that distinction is dropped per manager feedback; due_days
+already reflects how old the invoice is). This same column is now reused
+for both the overdue section and the "due in next 10 days" section below
+it, which is why it's labeled by invoice age rather than "overdue days".
+
+Each email now has two sections in one continuous table:
+  - Overdue invoices: due_days - credit_days > 0, red/bold age column.
+  - Due within DUE_SOON_WINDOW_DAYS days: not yet overdue
+    (due_days - credit_days <= 0) but within that many days of becoming
+    overdue. Age column is plain (not red) for these rows.
+Each section gets its own running S# continuation and its own total row.
 
 Once ERP support fixes the export, this file should be reverted to query
 Postgres via tools.sql.get_customer_overdue_invoices instead.
@@ -67,6 +77,10 @@ COL_DUE_DAYS = 5
 COL_INVOICE_AMOUNT = 6
 COL_DUE_AMOUNT = 7
 COL_REASON = 22  # column W — non-empty means annexure/debit-note/WHT row, skip it
+
+# Per manager request: also show invoices that aren't overdue yet but fall
+# due within this many days, as a second section in the same email.
+DUE_SOON_WINDOW_DAYS = 10
 
 INVOICE_PATTERN = re.compile(r'^\d{6,8}-\d+$')
 CUSTOMER_CODE_PATTERN = re.compile(r'^(AC\d+)\s*-\s*(.+)$')
@@ -116,35 +130,38 @@ CUSTOMER_RECIPIENTS = [
     {
         "display_name": "National Food",
         "match": "NATIONAL FOODS LIMITED",
-        "to": ["muneeb.saleem@printechpackages.com"],
-        "cc": [
-            "ali.raza@printechpackages.com",
-            "babar.rehman@printechpackages.com",
-            "erp.support@printechpackages.com",
-            "yusra.faisal@printechpackages.com",
-        ],
+        # "to": ["muneeb.saleem@printechpackages.com"],
+        "to": ["yusra.faisal@printechpackages.com"],
+        # "cc": [
+        #     "ali.raza@printechpackages.com",
+        #     "babar.rehman@printechpackages.com",
+        #     "erp.support@printechpackages.com",
+        #     "yusra.faisal@printechpackages.com",
+        # ],
     },
     {
         "display_name": "Mondelez",
         "match": "MONDELEZ INTERNATIONAL",
-        "to": ["muneeb.saleem@printechpackages.com"],
-        "cc": [
-            "ali.raza@printechpackages.com",
-            "babar.rehman@printechpackages.com",
-            "erp.support@printechpackages.com",
-            "yusra.faisal@printechpackages.com",
-        ],
+        # "to": ["muneeb.saleem@printechpackages.com"],
+        "to": ["yusra.faisal@printechpackages.com"],
+        # "cc": [
+        #     "ali.raza@printechpackages.com",
+        #     "babar.rehman@printechpackages.com",
+        #     "erp.support@printechpackages.com",
+        #     "yusra.faisal@printechpackages.com",
+        # ],
     },
     {
         "display_name": "Fine Daily",
         "match": "FINE DAILY PVT LTD",
-        "to": ["muneeb.saleem@printechpackages.com"],
-        "cc": [
-           "ali.raza@printechpackages.com",
-            "babar.rehman@printechpackages.com",
-            "erp.support@printechpackages.com",
-            "yusra.faisal@printechpackages.com",
-        ],
+        # "to": ["muneeb.saleem@printechpackages.com"],
+        "to": ["yusra.faisal@printechpackages.com"],
+        # "cc": [
+        #    "ali.raza@printechpackages.com",
+        #     "babar.rehman@printechpackages.com",
+        #     "erp.support@printechpackages.com",
+        #     "yusra.faisal@printechpackages.com",
+        # ],
     },
 ]
 
@@ -174,8 +191,11 @@ def _format_date(date_str):
 def _load_all_customer_invoices(file_path: str) -> dict:
     """
     Parse the raw ERP Excel export once and return a dict of
-    { customer_name_upper: [row_dict, ...] } containing only overdue
-    invoice rows (overdue_days > 0), using fixed column positions.
+    { customer_name_upper: [row_dict, ...] } containing invoice rows that
+    are either overdue (overdue_days > 0) or due within
+    DUE_SOON_WINDOW_DAYS days (not yet overdue), using fixed column
+    positions. Each row is tagged with a "category" of "overdue" or
+    "due_soon" so the email can render them as two separate sections.
     Rows marked as annexure / debit note / WHT (non-empty COL_REASON)
     are excluded, since those aren't real invoices to bill the customer on.
     """
@@ -211,7 +231,13 @@ def _load_all_customer_invoices(file_path: str) -> dict:
                 continue
 
             overdue_days = due_days - credit_days
-            if overdue_days <= 0:
+            if overdue_days > 0:
+                category = "overdue"
+            elif -DUE_SOON_WINDOW_DAYS <= overdue_days <= 0:
+                category = "due_soon"
+            else:
+                # More than DUE_SOON_WINDOW_DAYS days from becoming due —
+                # not reported yet.
                 continue
 
             raw_date = (get(COL_INVOICE_DATE) or "").split(" ")[0] or None
@@ -224,28 +250,66 @@ def _load_all_customer_invoices(file_path: str) -> dict:
                 "credit_days": credit_days,
                 "due_days": due_days,
                 "overdue_days": overdue_days,
+                "category": category,
             })
 
     return result
 
 
-def _build_email_body(customer_display_name: str, rows: list) -> str:
-    total = sum((r.get("overdue_amount") or 0) for r in rows)
-
-    # Oldest invoice first, descending down to most recent.
-    rows = sorted(rows, key=lambda r: r.get("invoice_date_sort") or "")
-
-    table_rows = ""
-    for i, r in enumerate(rows, start=1):
-        table_rows += f"""
+def _row_html(i, r, highlight_age: bool) -> str:
+    age_style = (
+        "border:1px solid #333;padding:6px;text-align:center;color:#c00000;font-weight:bold;"
+        if highlight_age
+        else "border:1px solid #333;padding:6px;text-align:center;"
+    )
+    return f"""
           <tr>
             <td style="border:1px solid #333;padding:6px;text-align:center;">{i}</td>
             <td style="border:1px solid #333;padding:6px;text-align:center;">{r.get('invoice_date') or ''}</td>
             <td style="border:1px solid #333;padding:6px;text-align:center;">{r.get('invoice_no','')}</td>
             <td style="border:1px solid #333;padding:6px;text-align:right;">{(r.get('overdue_amount') or 0):,.0f}</td>
             <td style="border:1px solid #333;padding:6px;text-align:center;">{int(r.get('credit_days')) if r.get('credit_days') is not None else ''}</td>
-            <td style="border:1px solid #333;padding:6px;text-align:center;">{int(r.get('due_days'))}</td>
+            <td style="{age_style}">{int(r.get('due_days'))}</td>
           </tr>"""
+
+
+def _total_row_html(label: str, total: float) -> str:
+    return f"""
+    <tr style="background:#f4f5f7;font-weight:bold;">
+      <td colspan="3" style="border:1px solid #333;padding:6px;text-align:center;">{label}</td>
+      <td style="border:1px solid #333;padding:6px;text-align:right;">{total:,.0f}</td>
+      <td style="border:1px solid #333;padding:6px;"></td>
+      <td style="border:1px solid #333;padding:6px;"></td>
+    </tr>"""
+
+
+def _build_email_body(customer_display_name: str, rows: list) -> str:
+    # Oldest invoice first within each section.
+    overdue_rows = sorted(
+        (r for r in rows if r.get("category") == "overdue"),
+        key=lambda r: r.get("invoice_date_sort") or "",
+    )
+    due_soon_rows = sorted(
+        (r for r in rows if r.get("category") == "due_soon"),
+        key=lambda r: r.get("invoice_date_sort") or "",
+    )
+
+    overdue_total = sum((r.get("overdue_amount") or 0) for r in overdue_rows)
+    due_soon_total = sum((r.get("overdue_amount") or 0) for r in due_soon_rows)
+
+    table_rows = ""
+    counter = 1
+    for r in overdue_rows:
+        table_rows += _row_html(counter, r, highlight_age=True)
+        counter += 1
+    if overdue_rows:
+        table_rows += _total_row_html("Total Overdue Amount", overdue_total)
+
+    for r in due_soon_rows:
+        table_rows += _row_html(counter, r, highlight_age=False)
+        counter += 1
+    if due_soon_rows:
+        table_rows += _total_row_html("Total Due in Next 10 Days", due_soon_total)
 
     return f"""
 <html>
@@ -253,26 +317,20 @@ def _build_email_body(customer_display_name: str, rows: list) -> str:
 
   <p>Dear Team,</p>
 
-  <p>Please find below the details of your outstanding invoices that have exceeded the agreed credit period.</p>
+  <p>Please find below your overdue invoices and invoices due within the next 10 days.</p>
 
-  <p>Kindly review the outstanding invoices and arrange payment at your earliest convenience.</p>
+  <p>Kindly clear the overdue amount at the earliest and arrange the upcoming payments by their due dates.</p>
 
   <table style="border-collapse:collapse;width:100%;max-width:700px;">
-    <tr style="background:#f2f2f2;font-weight:bold;">
+    <tr style="background:#1f3864;color:#ffffff;font-weight:bold;">
       <td style="border:1px solid #333;padding:6px;text-align:center;">S#</td>
       <td style="border:1px solid #333;padding:6px;text-align:center;">Invoice Date</td>
       <td style="border:1px solid #333;padding:6px;text-align:center;">Invoice #</td>
-      <td style="border:1px solid #333;padding:6px;text-align:center;">Overdue Amount</td>
+      <td style="border:1px solid #333;padding:6px;text-align:center;">Outstanding Amount</td>
       <td style="border:1px solid #333;padding:6px;text-align:center;">Credit Days</td>
-      <td style="border:1px solid #333;padding:6px;text-align:center;">Overdue Days</td>
+      <td style="border:1px solid #333;padding:6px;text-align:center;">Invoice Age (Days)</td>
     </tr>
     {table_rows}
-    <tr style="font-weight:bold;">
-      <td colspan="3" style="border:1px solid #333;padding:6px;text-align:center;">Total Overdue Amount</td>
-      <td style="border:1px solid #333;padding:6px;text-align:right;">{total:,.0f}</td>
-      <td style="border:1px solid #333;padding:6px;"></td>
-      <td style="border:1px solid #333;padding:6px;"></td>
-    </tr>
   </table>
 
   <p>Regards,<br>
@@ -329,7 +387,7 @@ def send_customer_aging_emails():
         try:
             rows = all_rows.get(cust["match"].upper(), [])
             if not rows:
-                logger.info(f"[customer_aging_email] No overdue invoices for {name} — skipping.")
+                logger.info(f"[customer_aging_email] No overdue or due-soon invoices for {name} — skipping.")
                 skipped.append(name)
                 continue
 
