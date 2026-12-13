@@ -114,7 +114,7 @@ COST_CENTER_MAP = {
 TECH_PO_FILE = "fin_tlog_po_sf_tech.xls"
 
 TEST_MODE = True  # set to False to send to real recipients
-TEST_UNIT_FILTER = "PT1" # e.g. "PT1" — when set, only POs for this unit are
+TEST_UNIT_FILTER = None  # e.g. "PT1" — when set, only POs for this unit are
                           # parsed/tracked/emailed this run (everything else
                           # in the file is ignored entirely). Leave None to
                           # process every unit as normal. See COST_CENTER_MAP
