@@ -109,13 +109,13 @@ async def lifespan(app):
     #     replace_existing=True,
     #     misfire_grace_time=3600,
     # )
-    scheduler.add_job(
-        send_unapproved_tech_po_alerts,
-        trigger=CronTrigger(hour=8, minute=0, timezone="UTC"), 
-        id="unapproved_tech_po_alerts",
-        replace_existing=True,
-        misfire_grace_time=3600,
-    )
+    # scheduler.add_job(
+    #     send_unapproved_tech_po_alerts,
+    #     trigger=CronTrigger(hour=8, minute=0, timezone="UTC"), 
+    #     id="unapproved_tech_po_alerts",
+    #     replace_existing=True,
+    #     misfire_grace_time=3600,
+    # )
     scheduler.start()
     print("[SERVER] Started")
     yield
