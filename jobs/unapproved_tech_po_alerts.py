@@ -15,6 +15,13 @@ one through a 4-stage calendar-day cycle:
 Weekends (Sat/Sun) DO count as a day for this escalation (calendar days,
 not business days).
 
+IMPORTANT: the day-count that drives escalation is NOT the PO's real age.
+It's measured from `first_seen_at` — the date this job first noticed the PO
+unapproved — so a PO that's already old before the job goes live starts its
+Stage 1/2/3/4 clock at zero on go-live, instead of jumping straight to
+Director/Finance Head before the concerned person/HOD ever got a notice.
+The PO's real date is still shown in the email/Excel for context.
+
 Every stage transition is logged to Postgres (tech_po_tracking +
 tech_po_escalation_log) so it can feed a Power BI dashboard later
 (who gets escalated most, average approval time, etc).
@@ -107,6 +114,12 @@ COST_CENTER_MAP = {
 TECH_PO_FILE = "fin_tlog_po_sf_tech.xls"
 
 TEST_MODE = True  # set to False to send to real recipients
+TEST_UNIT_FILTER = "PT1" # e.g. "PT1" — when set, only POs for this unit are
+                          # parsed/tracked/emailed this run (everything else
+                          # in the file is ignored entirely). Leave None to
+                          # process every unit as normal. See COST_CENTER_MAP
+                          # above for valid values (PT1, PT2, PT3, SHARED,
+                          # ADMIN, IT).
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -244,6 +257,7 @@ def create_tech_po_tables():
                 tier            VARCHAR(10),
                 amount          NUMERIC(14,2),
                 po_date         DATE,
+                first_seen_at   DATE DEFAULT CURRENT_DATE,
                 supplier        VARCHAR(255),
                 current_stage   SMALLINT NOT NULL DEFAULT 0,
                 day1_sent_at    TIMESTAMP,
@@ -259,12 +273,17 @@ def create_tech_po_tables():
                 updated_at      TIMESTAMP DEFAULT NOW()
             )
         """))
-        # Table may already exist from before Stage 4 was added — CREATE TABLE
-        # IF NOT EXISTS won't retrofit columns onto it, so add them explicitly.
+        # Table may already exist from before Stage 4 / first_seen_at were
+        # added — CREATE TABLE IF NOT EXISTS won't retrofit columns onto it,
+        # so add them explicitly. Any PO already in the table when this ALTER
+        # runs gets first_seen_at = today (the deploy date) — i.e. its
+        # escalation clock restarts from zero at go-live rather than trusting
+        # whatever current_stage/po_date it happened to have from testing.
         conn.execute(text("""
             ALTER TABLE tech_po_tracking
                 ADD COLUMN IF NOT EXISTS day4_sent_at    TIMESTAMP,
-                ADD COLUMN IF NOT EXISTS day4_recipients TEXT
+                ADD COLUMN IF NOT EXISTS day4_recipients TEXT,
+                ADD COLUMN IF NOT EXISTS first_seen_at   DATE DEFAULT CURRENT_DATE
         """))
         conn.execute(text("""
             CREATE TABLE IF NOT EXISTS tech_po_escalation_log (
@@ -285,19 +304,26 @@ def create_tech_po_tables():
 
 def _get_tracking_map() -> dict:
     """
-    Return {po_no: {"stage": int, "tier": str}} for every PO not yet marked
-    approved. `tier` is whatever was locked in the first time this PO was
-    seen (see _upsert_tracking_base) — it is NOT recomputed from today's
-    amount, so a later edit to the PO (new line item, changed rate/amount)
-    can't bump it into a different tier mid-escalation and reroute it to a
-    different person.
+    Return {po_no: {"stage": int, "tier": str, "unit": str, "first_seen_at": date}}
+    for every PO not yet marked approved.
+
+    `tier` is whatever was locked in the first time this PO was seen (see
+    _upsert_tracking_base) — it is NOT recomputed from today's amount, so a
+    later edit to the PO (new line item, changed rate/amount) can't bump it
+    into a different tier mid-escalation and reroute it to a different person.
+
+    `first_seen_at` is the date THIS JOB first noticed the PO unapproved —
+    not the PO's real creation date. Escalation stage is computed from this,
+    not from the real PO date, so a PO that was already old before the job
+    ever existed doesn't skip straight to Director/Finance Head on day one.
     """
     engine = get_engine()
     with engine.connect() as conn:
         rows = conn.execute(text(
-            "SELECT po_no, current_stage, tier FROM tech_po_tracking WHERE approved_at IS NULL"
+            "SELECT po_no, current_stage, tier, unit, first_seen_at "
+            "FROM tech_po_tracking WHERE approved_at IS NULL"
         )).fetchall()
-    return {r[0]: {"stage": r[1], "tier": r[2]} for r in rows}
+    return {r[0]: {"stage": r[1], "tier": r[2], "unit": r[3], "first_seen_at": r[4]} for r in rows}
 
 
 def _upsert_tracking_base(g: dict):
@@ -848,6 +874,13 @@ def send_unapproved_tech_po_alerts():
         logger.error(f"[tech_po_alerts] Failed to parse file: {e}")
         return
 
+    if TEST_UNIT_FILTER:
+        all_rows = [r for r in all_rows if r["unit"] == TEST_UNIT_FILTER]
+        logger.info(
+            f"[tech_po_alerts] TEST_UNIT_FILTER={TEST_UNIT_FILTER} -> "
+            f"{len(all_rows)} row(s) in scope; every other unit is skipped entirely this run."
+        )
+
     # ── 2. Group by PO No. ────────────────────────────────────────────────
     po_map: dict[str, dict] = {}
     for row in all_rows:
@@ -869,17 +902,44 @@ def send_unapproved_tech_po_alerts():
         if not po_map[key]["supplier"] and row["supplier"]:
             po_map[key]["supplier"] = row["supplier"]
 
+    # Fetch tracking state BEFORE computing stages, because stage now depends
+    # on when the job first saw each PO (tracking_map), not on the PO's real
+    # date — see _get_tracking_map()'s docstring for why.
+    tracking_map = _get_tracking_map()
+
     for g in po_map.values():
+        # Real age of the PO — kept for display only (email body / Excel
+        # "Pending (Days)" column). Does NOT drive escalation timing.
         g["days_pending"] = _days_between(g["po_date"], today)
-        g["stage"] = _stage_for_days(g["days_pending"])
+
+        # Escalation timing uses first_seen_at instead: the date THIS JOB
+        # first noticed the PO unapproved. A PO being seen for the very
+        # first time (tracked is None) counts as day 0 today, regardless of
+        # how old it actually is — so a backlog of already-overdue POs
+        # starts its Stage 1/2/3/4 clock fresh at go-live instead of
+        # skipping straight to Director/Finance Head before anyone's
+        # concerned person or HOD ever got a notice.
+        tracked = tracking_map.get(g["po_no"])
+        first_seen = tracked["first_seen_at"] if tracked and tracked.get("first_seen_at") else today
+        g["escalation_days"] = _days_between(first_seen, today)
+        g["stage"] = _stage_for_days(g["escalation_days"])
         g["tier"] = _get_tier(g["unit"], g["total_amount"])
 
     logger.info(f"[tech_po_alerts] {len(po_map)} unique unapproved PO(s) in file.")
 
     # ── 3. Detect approvals (tracked+open POs that vanished from the file) ─
-    tracking_map = _get_tracking_map()
     current_po_nos = set(po_map.keys())
-    newly_approved = set(tracking_map.keys()) - current_po_nos
+    if TEST_UNIT_FILTER:
+        # Only POs belonging to the unit we actually parsed this run can be
+        # considered "vanished -> approved". Without this, every real open PO
+        # in every OTHER unit would look like it disappeared (since we never
+        # parsed it this run) and get wrongly marked approved in the DB.
+        approval_candidates = {
+            po_no for po_no, t in tracking_map.items() if t.get("unit") == TEST_UNIT_FILTER
+        }
+    else:
+        approval_candidates = set(tracking_map.keys())
+    newly_approved = approval_candidates - current_po_nos
     for po_no in newly_approved:
         _mark_approved(po_no)
     if newly_approved:
