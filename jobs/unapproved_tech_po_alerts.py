@@ -715,6 +715,86 @@ def _build_po_excel_attachment(po_groups: list[dict]) -> bytes:
     return buffer.getvalue()
 
 
+def _build_po_table_html(po_groups: list[dict]) -> str:
+    """
+    Same one-row-per-item data as the old Excel attachment (see
+    _build_po_excel_attachment / EXCEL_COLUMNS), rendered as an inline HTML
+    table in the email body instead. Styles are inline on every cell (not in
+    a <style> block) since table styling from <head> is unreliable in
+    Outlook's desktop rendering engine.
+    """
+    header_cells = "".join(
+        f'<th align="left" style="padding:6px 8px; font-size:11.5px; text-transform:uppercase; '
+        f'letter-spacing:.03em; color:#6b7280; background-color:#f1f3f6; '
+        f'border-bottom:2px solid #dfe2e8; white-space:nowrap;">{h}</th>'
+        for h, _ in EXCEL_COLUMNS
+    )
+
+    def fmt_cell(key: str, g: dict, it: dict):
+        if key == "po_no":        return g["po_no"]
+        if key == "po_date":      return g["po_date"].strftime("%d-%b-%Y") if g["po_date"] else "-"
+        if key == "days_pending": return str(g["days_pending"])
+        if key == "supplier":     return g["supplier"] or "-"
+        if key == "cost_center":  return it["cost_center"] or "-"
+        if key == "item_code":    return it["item_code"] or "-"
+        if key == "item_desc":    return it["item_desc"] or "-"
+        if key == "item_type":    return it["item_type"] or "-"
+        if key == "machine":      return it["machine"] or "-"
+        if key == "nature":       return it["nature"] or "-"
+        if key == "po_qty":       return _fmtf(it["po_qty"])
+        if key == "uom":          return it["uom"] or "-"
+        if key == "mrn_qty":      return _fmtf(it["mrn_qty"])
+        if key == "bal_qty":      return _fmtf(it["bal_qty"])
+        if key == "rate":         return _fmtf(it["rate"])
+        if key == "mrn_total":    return _fmt(it["mrn_qty"] * it["rate"])
+        return "-"
+
+    numeric_keys = {"days_pending", "po_qty", "mrn_qty", "bal_qty", "rate", "mrn_total"}
+
+    body_rows = []
+    row_idx = 0
+    totals = {"po_qty": 0.0, "mrn_qty": 0.0, "bal_qty": 0.0, "mrn_total": 0.0}
+    for g in po_groups:
+        for it in g["items"]:
+            bg = "#ffffff" if row_idx % 2 == 0 else "#fafbfc"
+            cells = "".join(
+                f'<td align="{"right" if key in numeric_keys else "left"}" '
+                f'style="padding:6px 8px; font-size:12.5px; border-bottom:1px solid #eef0f3; white-space:nowrap;">'
+                f'{fmt_cell(key, g, it)}</td>'
+                for _, key in EXCEL_COLUMNS
+            )
+            body_rows.append(f'<tr style="background-color:{bg};">{cells}</tr>')
+            row_idx += 1
+            totals["po_qty"] += it["po_qty"] or 0
+            totals["mrn_qty"] += it["mrn_qty"] or 0
+            totals["bal_qty"] += it["bal_qty"] or 0
+            totals["mrn_total"] += (it["mrn_qty"] or 0) * (it["rate"] or 0)
+
+    totals_cells = []
+    for h, key in EXCEL_COLUMNS:
+        if key == "po_no":
+            val = "TOTAL"
+        elif key in totals:
+            val = _fmtf(totals[key]) if key != "mrn_total" else _fmt(totals[key])
+        else:
+            val = ""
+        align = "right" if key in numeric_keys else "left"
+        totals_cells.append(
+            f'<td align="{align}" style="padding:7px 8px; font-size:12.5px; font-weight:700; '
+            f'color:#1a1f33; border-top:2px solid #dfe2e8; white-space:nowrap;">{val}</td>'
+        )
+
+    return f"""
+<div style="overflow-x:auto; margin:16px 0;">
+<table role="presentation" cellpadding="0" cellspacing="0" border="0"
+       style="border-collapse:collapse; min-width:100%; border:1px solid #dfe2e8;">
+  <tr>{header_cells}</tr>
+  {"".join(body_rows)}
+  <tr style="background-color:#f7f8fa;">{"".join(totals_cells)}</tr>
+</table>
+</div>"""
+
+
 def _build_email_body_html(
     recipient_name: str,
     po_groups: list[dict],
@@ -724,8 +804,9 @@ def _build_email_body_html(
     as_on: str,
 ) -> str:
     """
-    Short notice body — the actual PO/item data now goes in the attached
-    Excel file (see _build_po_excel_attachment), not in the email itself.
+    Full notice body — PO/item data is rendered directly as an HTML table in
+    the email (see _build_po_table_html) so recipients can review everything
+    without opening an attachment.
     """
     grand_total = sum(g["total_amount"] for g in po_groups)
     unit_label  = UNIT_LABELS.get(unit, unit)
@@ -751,7 +832,7 @@ def _build_email_body_html(
 
         {escalation_note}
 
-        <p>The attached Excel file lists <strong>{len(po_groups)} {po_word}</strong>
+        <p>The table below lists <strong>{len(po_groups)} {po_word}</strong>
         ({sum(len(g["items"]) for g in po_groups)} item{"s" if sum(len(g["items"]) for g in po_groups) != 1 else ""})
         for <strong>{unit_label}</strong> - <em>{tier_label}</em> - that remain
         <strong style="color:#8a1f1f;">Un-Approved</strong> as on
@@ -775,9 +856,11 @@ def _build_email_body_html(
           </tr>
         </table>
 
+        {_build_po_table_html(po_groups)}
+
         <br>
         <p>Regards,<br><strong>PTP</strong></p>
-        <p class="footer-note">This is an automated alert generated by PTP AI. Please do not reply to this email. See the attached Excel file for the full PO/item breakdown.</p>
+        <p class="footer-note">This is an automated alert generated by PTP AI. Please do not reply to this email.</p>
       </td>
     </tr>
   </table>
@@ -1000,14 +1083,12 @@ def send_unapproved_tech_po_alerts():
                 f"all items zero-rate — nothing to send, but still advancing tracking."
             )
         else:
-            # Same attachment for every recipient of this bucket — only the
-            # greeting in the body text differs per recipient.
-            excel_bytes = _build_po_excel_attachment(display_po_groups)
-            filename = f"Unapproved_POs_{unit}_Stage{stage}_{datetime.now().strftime('%Y%m%d')}.xlsx"
-
+            # PO/item data is now rendered as a table in the email body
+            # itself (_build_po_table_html) — no Excel attachment needed.
+            # Only the greeting in the body text differs per recipient.
             for r in recipients:
                 html = _build_email_body_html(r["name"], display_po_groups, unit, tier, stage, as_on)
-                sent, _ = _send_to_recipients([r], subject, html, excel_bytes, filename)
+                sent, _ = _send_to_recipients([r], subject, html)
                 total_sent += len(sent)
 
         for g in po_groups:
