@@ -15,12 +15,13 @@ one through a 4-stage calendar-day cycle:
 Weekends (Sat/Sun) DO count as a day for this escalation (calendar days,
 not business days).
 
-IMPORTANT: the day-count that drives escalation is NOT the PO's real age.
-It's measured from `first_seen_at` — the date this job first noticed the PO
-unapproved — so a PO that's already old before the job goes live starts its
-Stage 1/2/3/4 clock at zero on go-live, instead of jumping straight to
-Director/Finance Head before the concerned person/HOD ever got a notice.
-The PO's real date is still shown in the email/Excel for context.
+The day-count that drives escalation IS the PO's real age (today minus its
+PO date) — not when this job first happened to notice it. Any backlog of
+already-unapproved POs is expected to be cleared manually before go-live, so
+a PO that's genuinely 10+ days old on day one correctly goes straight to the
+Director; there's no separate "day zero" grace period. (tech_po_tracking
+still has a `first_seen_at` column from an earlier approach — it's no longer
+read for escalation timing, just unused metadata.)
 
 Every stage transition is logged to Postgres (tech_po_tracking +
 tech_po_escalation_log) so it can feed a Power BI dashboard later
@@ -312,10 +313,10 @@ def _get_tracking_map() -> dict:
     later edit to the PO (new line item, changed rate/amount) can't bump it
     into a different tier mid-escalation and reroute it to a different person.
 
-    `first_seen_at` is the date THIS JOB first noticed the PO unapproved —
-    not the PO's real creation date. Escalation stage is computed from this,
-    not from the real PO date, so a PO that was already old before the job
-    ever existed doesn't skip straight to Director/Finance Head on day one.
+    `first_seen_at` is the date this job first noticed the PO unapproved.
+    It's no longer used to compute escalation stage (stage is based on the
+    PO's real date again — see send_unapproved_tech_po_alerts) and is kept
+    only as historical metadata.
     """
     engine = get_engine()
     with engine.connect() as conn:
@@ -626,6 +627,7 @@ EXCEL_COLUMNS = [
     ("MRN Qty",           "mrn_qty"),
     ("Bal. Qty",          "bal_qty"),
     ("Rate",              "rate"),
+    ("PO Amount (PKR)",   "po_amount"),
     ("MRN Total (PKR)",   "mrn_total"),
 ]
 
@@ -673,8 +675,9 @@ def _build_po_excel_attachment(po_groups: list[dict]) -> bytes:
                 "mrn_qty":      it["mrn_qty"],
                 "bal_qty":      it["bal_qty"],
                 "rate":         it["rate"],
-                # MRN Total = MRN Qty × Rate (the ERP file's own "Amount" column
-                # is PO Qty × Rate, a PO total rather than an MRN figure).
+                # PO Amount = PO Qty × Rate (the full PO-level value).
+                "po_amount":    it["po_qty"] * it["rate"],
+                # MRN Total = MRN Qty × Rate (what's actually been received so far).
                 "mrn_total":    it["mrn_qty"] * it["rate"],
             })
 
@@ -686,7 +689,7 @@ def _build_po_excel_attachment(po_groups: list[dict]) -> bytes:
     # Totals row across the quantity/amount columns.
     totals = {h: "" for h in headers}
     totals["PO No."] = "TOTAL"
-    for h, k in [("PO Qty", "po_qty"), ("MRN Qty", "mrn_qty"), ("Bal. Qty", "bal_qty"), ("MRN Total (PKR)", "mrn_total")]:
+    for h, k in [("PO Qty", "po_qty"), ("MRN Qty", "mrn_qty"), ("Bal. Qty", "bal_qty"), ("PO Amount (PKR)", "po_amount"), ("MRN Total (PKR)", "mrn_total")]:
         totals[h] = sum(r[k] for r in rows)
     df = pd.concat([df, pd.DataFrame([totals])], ignore_index=True)
 
@@ -746,14 +749,15 @@ def _build_po_table_html(po_groups: list[dict]) -> str:
         if key == "mrn_qty":      return _fmtf(it["mrn_qty"])
         if key == "bal_qty":      return _fmtf(it["bal_qty"])
         if key == "rate":         return _fmtf(it["rate"])
+        if key == "po_amount":    return _fmt(it["po_qty"] * it["rate"])
         if key == "mrn_total":    return _fmt(it["mrn_qty"] * it["rate"])
         return "-"
 
-    numeric_keys = {"days_pending", "po_qty", "mrn_qty", "bal_qty", "rate", "mrn_total"}
+    numeric_keys = {"days_pending", "po_qty", "mrn_qty", "bal_qty", "rate", "po_amount", "mrn_total"}
 
     body_rows = []
     row_idx = 0
-    totals = {"po_qty": 0.0, "mrn_qty": 0.0, "bal_qty": 0.0, "mrn_total": 0.0}
+    totals = {"po_qty": 0.0, "mrn_qty": 0.0, "bal_qty": 0.0, "po_amount": 0.0, "mrn_total": 0.0}
     for g in po_groups:
         for it in g["items"]:
             bg = "#ffffff" if row_idx % 2 == 0 else "#fafbfc"
@@ -768,6 +772,7 @@ def _build_po_table_html(po_groups: list[dict]) -> str:
             totals["po_qty"] += it["po_qty"] or 0
             totals["mrn_qty"] += it["mrn_qty"] or 0
             totals["bal_qty"] += it["bal_qty"] or 0
+            totals["po_amount"] += (it["po_qty"] or 0) * (it["rate"] or 0)
             totals["mrn_total"] += (it["mrn_qty"] or 0) * (it["rate"] or 0)
 
     totals_cells = []
@@ -775,7 +780,7 @@ def _build_po_table_html(po_groups: list[dict]) -> str:
         if key == "po_no":
             val = "TOTAL"
         elif key in totals:
-            val = _fmtf(totals[key]) if key != "mrn_total" else _fmt(totals[key])
+            val = _fmtf(totals[key]) if key not in ("po_amount", "mrn_total") else _fmt(totals[key])
         else:
             val = ""
         align = "right" if key in numeric_keys else "left"
@@ -985,27 +990,14 @@ def send_unapproved_tech_po_alerts():
         if not po_map[key]["supplier"] and row["supplier"]:
             po_map[key]["supplier"] = row["supplier"]
 
-    # Fetch tracking state BEFORE computing stages, because stage now depends
-    # on when the job first saw each PO (tracking_map), not on the PO's real
-    # date — see _get_tracking_map()'s docstring for why.
     tracking_map = _get_tracking_map()
 
     for g in po_map.values():
-        # Real age of the PO — kept for display only (email body / Excel
-        # "Pending (Days)" column). Does NOT drive escalation timing.
+        # Stage is driven directly by the PO's real age — the backlog is
+        # expected to be cleared before go-live, so a genuinely 10+ day old
+        # PO correctly escalates straight to the Director on day one.
         g["days_pending"] = _days_between(g["po_date"], today)
-
-        # Escalation timing uses first_seen_at instead: the date THIS JOB
-        # first noticed the PO unapproved. A PO being seen for the very
-        # first time (tracked is None) counts as day 0 today, regardless of
-        # how old it actually is — so a backlog of already-overdue POs
-        # starts its Stage 1/2/3/4 clock fresh at go-live instead of
-        # skipping straight to Director/Finance Head before anyone's
-        # concerned person or HOD ever got a notice.
-        tracked = tracking_map.get(g["po_no"])
-        first_seen = tracked["first_seen_at"] if tracked and tracked.get("first_seen_at") else today
-        g["escalation_days"] = _days_between(first_seen, today)
-        g["stage"] = _stage_for_days(g["escalation_days"])
+        g["stage"] = _stage_for_days(g["days_pending"])
         g["tier"] = _get_tier(g["unit"], g["total_amount"])
 
     logger.info(f"[tech_po_alerts] {len(po_map)} unique unapproved PO(s) in file.")
