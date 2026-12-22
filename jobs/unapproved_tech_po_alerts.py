@@ -1190,15 +1190,30 @@ def _get_checked_notice_recipients() -> list[dict]:
 
 def _build_check_request_email_html(recipient_name: str, g: dict, unit: str, as_on: str) -> str:
     """
-    The one-off notice sent the moment a PO crosses its monthly budget and
-    moves onto the "checked" track: tells the recipient(s) this PO needs
-    every line item marked Checked By, and that it'll go straight to the
-    Director if it's still unapproved {CHECKED_NOTICE_DELAY_DAYS} days
-    after that.
+    The one-off notice sent the moment a PO needs its "Checked By" review —
+    either because it crossed its monthly budget and moved onto the
+    "checked" track (routing_mode == "checked"), or because it's simply in
+    a no-cap/optional-fast-track tier (OPTIONAL_CHECK_TIERS) where every PO
+    needs checking regardless of amount. Tells the recipient(s) this PO
+    needs every line item marked Checked By, and that it'll go straight to
+    the Director if it's still unapproved {CHECKED_NOTICE_DELAY_DAYS} days
+    after that. The reason given for WHY it needs checking differs between
+    the two cases — a no-cap tier never "exceeds a budget", there isn't one.
     """
     unit_label = UNIT_LABELS.get(unit, unit)
     display_groups = _filter_zero_rate_for_display([g])
     table_html = _build_po_table_html(display_groups) if display_groups else ""
+
+    if g.get("routing_mode") == "checked":
+        reason_html = (
+            f'PO <strong>{g["po_no"]}</strong> ({unit_label}) has pushed this month\'s unapproved-PO '
+            f'total past the budget for your tier.'
+        )
+    else:
+        reason_html = (
+            f'PO <strong>{g["po_no"]}</strong> ({unit_label}) is above this tier\'s threshold and '
+            f'requires review regardless of this month\'s unapproved-PO total.'
+        )
 
     return f"""
 <html>
@@ -1216,8 +1231,7 @@ def _build_check_request_email_html(recipient_name: str, g: dict, unit: str, as_
       <td style="padding:22px;">
         <p>Dear <strong>{recipient_name}</strong>,</p>
         <div style="background-color:#fdf3e7; border-left:4px solid #b4720c; padding:10px 14px; margin-bottom:16px; font-size:13px; color:#5c4000;">
-          PO <strong>{g["po_no"]}</strong> ({unit_label}) has pushed this month's unapproved-PO
-          total past the budget for your tier. Kindly mark <strong>Checked By</strong> on
+          {reason_html} Kindly mark <strong>Checked By</strong> on
           every item of this PO once reviewed. If it is still
           <strong style="color:#8a1f1f;">Un-Approved</strong> {CHECKED_NOTICE_DELAY_DAYS} days after
           it is fully checked, it will be escalated directly to the Director.
