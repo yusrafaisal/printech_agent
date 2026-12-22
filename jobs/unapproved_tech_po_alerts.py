@@ -101,9 +101,9 @@ logger = logging.getLogger(__name__)
 # inboxes an email landed in, who it "would have" gone to in production.
 TESTING = [
     {"name": "Yusra Faisal", "email": "yusra.faisal@printechpackages.com"},
-    {"name": "Yusra (test 2)", "email": "yusrafaisal67@gmail.com"},
-    {"name": "Yusra (test 3)", "email": "yusrafaisal68@gmail.com"},
-    {"name": "Yusra (test 4)", "email": "yf08967@st.habib.edu.pk"},
+    {"name": "Yusra (test 2)", "email": "yusra.faisal@printechpackages.com"},
+    {"name": "Yusra (test 3)", "email": "yusra.faisal@printechpackages.com"},
+    {"name": "Yusra (test 4)", "email": "yusra.faisal@printechpackages.com"},
 ]
 
 MUHAMMAD   = {"name": "Muhammad Bin Sharif", "email": "bin.shareef@printechpackages.com"}
@@ -133,7 +133,7 @@ COST_CENTER_MAP = {
 TECH_PO_FILE = "fin_tlog_po_sf_tech.xls"
 
 TEST_MODE = True  # set to False to send to real recipients
-TEST_UNIT_FILTER = "PT1"  # e.g. "PT1" — when set, only POs for this unit are
+TEST_UNIT_FILTER = "PT2"  # e.g. "PT1" — when set, only POs for this unit are
                           # parsed/tracked/emailed this run (everything else
                           # in the file is ignored entirely). Leave None to
                           # process every unit as normal. See COST_CENTER_MAP
@@ -724,9 +724,15 @@ def _log_escalation(po_no: str, stage: int, recipients: list[dict]):
 # cutoff — it returns EVERY currently-unapproved item line, regardless of
 # age, because escalation stage is now computed per-PO from its own PO date.
 
-def _parse_tech_po_log(filepath: str) -> list[dict]:
+def _parse_tech_po_log(filepath: str, current_year: int = None, current_month: int = None):
     """
-    Returns list of dicts, one per unapproved item line (any age).
+    Returns (rows, approved_this_month):
+      - rows: list of dicts, one per unapproved item line (any age).
+      - approved_this_month: {raw ApprovedBy name -> sum of Amount} for every
+        line item that IS approved and whose PO Date falls in
+        (current_year, current_month). Used to show each HOD how much
+        they've personally approved so far this month. Pass current_year/
+        current_month=None to skip this accumulation (returns {}).
     """
     df = pd.read_excel(filepath, engine="xlrd", header=None)
 
@@ -756,6 +762,7 @@ def _parse_tech_po_log(filepath: str) -> list[dict]:
             return 0.0
 
     rows = []
+    approved_this_month: dict[str, float] = {}
     current_supplier = ""
     current_po_no    = ""
     current_po_date  = None
@@ -807,6 +814,20 @@ def _parse_tech_po_log(filepath: str) -> list[dict]:
         # Unapproved = ApprovedBy (col 12) is blank
         approved_by = _sv(row, 12)
         if approved_by:
+            # Approved line — doesn't count toward any unapproved bucket,
+            # but tally it against the approver's personal monthly total
+            # (used for the "how much has each HOD approved this month"
+            # line in the overflow/check-request emails).
+            if (
+                current_year is not None
+                and current_month is not None
+                and current_po_date is not None
+                and current_po_date.year == current_year
+                and current_po_date.month == current_month
+            ):
+                approved_this_month[approved_by] = (
+                    approved_this_month.get(approved_by, 0.0) + _fv(row, 10)
+                )
             continue
 
         # Identify unit from Cost Center (col 13)
@@ -844,7 +865,23 @@ def _parse_tech_po_log(filepath: str) -> list[dict]:
             "checked_by":  _sv(row, 21),
         })
 
-    return rows
+    return rows, approved_this_month
+
+
+def _approved_amount_for(approved_this_month: dict, recipient_name: str) -> float:
+    """
+    Matches a recipient's full name (e.g. "Abdul Rafay", "Irshad Hasan")
+    against however their name is written in the ERP's ApprovedBy column
+    (often just a first/short name, e.g. "Rafay", "Irshad") by checking for
+    a shared whole word, and sums every matching entry.
+    """
+    recipient_words = {w.lower() for w in recipient_name.split()}
+    total = 0.0
+    for raw_name, amount in approved_this_month.items():
+        raw_words = {w.lower() for w in raw_name.split()}
+        if recipient_words & raw_words:
+            total += amount
+    return total
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -1124,6 +1161,8 @@ def _build_email_body_html(
     tier: str,
     stage: int,
     as_on: str,
+    recipients: list[dict] = None,
+    approved_this_month: dict = None,
 ) -> str:
     """
     Full notice body — PO/item data is rendered directly as an HTML table in
@@ -1159,6 +1198,8 @@ def _build_email_body_html(
         for <strong>{unit_label}</strong> - <em>{tier_label}</em> - that remain
         <strong style="color:#8a1f1f;">Un-Approved</strong> as on
         <strong>{as_on}</strong>. Kindly review and approve at your earliest.</p>
+
+        {_individual_approved_html(recipients, approved_this_month)}
 
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
                style="background-color:#f7f8fa; border:1px solid #dfe2e8; border-left:4px solid #2c3e6e; border-radius:6px; margin:16px 0;">
@@ -1197,7 +1238,36 @@ def _get_checked_notice_recipients() -> list[dict]:
     return [ANAS]
 
 
-def _build_check_request_email_html(recipient_name: str, g: dict, unit: str, as_on: str) -> str:
+def _individual_approved_html(recipients: list[dict], approved_this_month: dict) -> str:
+    """
+    'Approved this month so far' line, one amount per recipient, for a
+    joint email — so each HOD can see both the combined overflow AND
+    their own personal running total since the start of the month.
+    Returns "" if there's nothing to show (no recipients / no data).
+    """
+    if not recipients or approved_this_month is None:
+        return ""
+    parts = []
+    for r in recipients:
+        amt = _approved_amount_for(approved_this_month, r["name"])
+        parts.append(f'{r["name"]}: <strong>Rs. {amt:,.0f}</strong>')
+    if not parts:
+        return ""
+    return (
+        f'<div style="margin-top:8px; font-size:12.5px; color:#5c4000;">'
+        f'Approved this month so far (since the 1st) — {" | ".join(parts)}'
+        f'</div>'
+    )
+
+
+def _build_check_request_email_html(
+    recipient_name: str,
+    g: dict,
+    unit: str,
+    as_on: str,
+    recipients: list[dict] = None,
+    approved_this_month: dict = None,
+) -> str:
     """
     The one-off notice sent the moment a PO needs its "Checked By" review —
     either because it crossed its monthly budget and moved onto the
@@ -1232,6 +1302,7 @@ def _build_check_request_email_html(recipient_name: str, g: dict, unit: str, as_
                 f'Total if this PO is included: <strong>Rs. {total_with_this_po:,.0f}</strong> '
                 f'(over budget by <strong>Rs. {over_by:,.0f}</strong>)'
                 f'</div>'
+                f'{_individual_approved_html(recipients, approved_this_month)}'
             )
         else:
             # Shouldn't normally happen for routing_mode == "checked", but
@@ -1246,6 +1317,7 @@ def _build_check_request_email_html(recipient_name: str, g: dict, unit: str, as_
             f'PO <strong>{g["po_no"]}</strong> ({unit_label}) is above this tier\'s threshold and '
             f'requires review regardless of this month\'s unapproved-PO total — this tier has no '
             f'monthly budget cap.'
+            f'{_individual_approved_html(recipients, approved_this_month)}'
         )
 
     return f"""
@@ -1455,7 +1527,9 @@ def send_unapproved_tech_po_alerts(test_filepath: str = None, test_today=None):
 
     # ── 1. Parse ──────────────────────────────────────────────────────────
     try:
-        all_rows = _parse_tech_po_log(filepath)
+        all_rows, approved_this_month = _parse_tech_po_log(
+            filepath, current_year=today.year, current_month=today.month
+        )
     except Exception as e:
         logger.error(f"[tech_po_alerts] Failed to parse file: {e}")
         return
@@ -1658,7 +1732,10 @@ def send_unapproved_tech_po_alerts(test_filepath: str = None, test_today=None):
             continue
         unit_label = UNIT_LABELS.get(g["unit"], g["unit"])
         subject = f"Action Required (Checked By Needed): PO {g['po_no']} – {unit_label} – {as_on}"
-        html = _build_check_request_email_html(_joint_greeting_name(recipients), g, g["unit"], as_on)
+        html = _build_check_request_email_html(
+            _joint_greeting_name(recipients), g, g["unit"], as_on,
+            recipients=recipients, approved_this_month=approved_this_month,
+        )
         sent, _ = _send_to_recipients(recipients, subject, html)
         total_sent += len(sent)
         _log_escalation(g["po_no"], 1, recipients)
@@ -1704,7 +1781,8 @@ def send_unapproved_tech_po_alerts(test_filepath: str = None, test_today=None):
             # multi-person stage (e.g. a mid-tier HOD pair) sees each
             # other on the same email instead of getting separate ones.
             html = _build_email_body_html(
-                _joint_greeting_name(recipients), display_po_groups, unit, tier, stage, as_on
+                _joint_greeting_name(recipients), display_po_groups, unit, tier, stage, as_on,
+                recipients=recipients, approved_this_month=approved_this_month,
             )
             sent, _ = _send_to_recipients(recipients, subject, html)
             total_sent += len(sent)
