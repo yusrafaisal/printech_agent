@@ -31,28 +31,38 @@ Routing rules:
   PT-1  (01-PT-1):
     Amount <= 50,000              -> Day1: Muhammad, Irshad | Day2: Rafay, Irshad | Day3: Director, Finance
     50,001 <= Amount <= 200,000   -> Day1: Rafay, Irshad    | Day2: same          | Day3: Director, Finance
-    Amount > 200,000              -> Day1: (none) | Day2: (none) | Day3: Director, Finance (first notice)
+    Amount > 200,000              -> Day1: check-request email (Rafay, Irshad) — no budget cap needed |
+                                      ladder continues in parallel until Checked By is filled |
+                                      Director notice once fully checked (3 days later)
 
   PT-2  (02-PT-2):
     Amount <= 50,000              -> Day1: Arsalan, Irshad  | Day2: Ali Raghib    | Day3: Director, Finance
     50,001 <= Amount <= 200,000   -> Day1: Ali Raghib, Irshad | Day2: same        | Day3: Director, Finance
-    Amount > 200,000              -> Day1: (none) | Day2: (none) | Day3: Director, Finance (first notice)
+    Amount > 200,000              -> Day1: check-request email (Ali Raghib, Irshad) — no budget cap needed |
+                                      ladder continues in parallel until Checked By is filled |
+                                      Director notice once fully checked (3 days later)
 
   PT-3  (03-PT-3):
     Amount <= 50,000              -> Day1: Tabish           | Day2: Irshad        | Day3: Director, Finance
     50,001 <= Amount <= 200,000   -> Day1: Annus, Asad      | Day2: same          | Day3: Director, Finance
-    Amount > 200,000              -> Day1: (none) | Day2: (none) | Day3: Director, Finance (first notice)
+    Amount > 200,000              -> Day1: check-request email (Annus, Asad) — no budget cap needed |
+                                      ladder continues in parallel until Checked By is filled |
+                                      Director notice once fully checked (3 days later)
 
   Shared Services / Power House (05-PWH, 06-SHARED SERVICES-TECH):
     Amount <= 200,000             -> Day1: Irshad           | Day2: same          | Day3: Director, Finance
-    Amount > 200,000              -> Day1: (none) | Day2: (none) | Day3: Director, Finance (first notice)
+    Amount > 200,000              -> Day1: check-request email (Irshad) — no budget cap needed |
+                                      ladder continues in parallel until Checked By is filled |
+                                      Director notice once fully checked (3 days later)
 
   Shared Services - Admin (08-SHARED SERVICES-ADMIN):
     All amounts                   -> Day1: Naveed           | Day2: same          | Day3: Director, Finance
 
   IT (07-I.T.):
     Amount <= 100,000             -> Day1: Waqas            | Day2: same          | Day3: Director, Finance
-    Amount > 100,000              -> Day1: (none) | Day2: (none) | Day3: Director, Finance (first notice)
+    Amount > 100,000              -> Day1: check-request email (Waqas) — no budget cap needed |
+                                      ladder continues in parallel until Checked By is filled |
+                                      Director notice once fully checked (3 days later)
 
 Registered in server.py lifespan via AsyncIOScheduler.
 """
@@ -226,12 +236,15 @@ BUDGET_TIERS = {
 }
 
 # Tiers with NO entry above (PT1/2/3 "high", SHARED/IT "high",
-# ADMIN "nonfixed_high") carry no budget cap. They still get an
-# unconditional, optional fast-track: if the Day-1 recipient(s) check every
-# item on the PO, it gets the same one-off Director notice 3 days later,
-# regardless of amount. If nobody checks it, it just runs the normal
-# standard escalation. This set says which (unit, routing-tier) pairs get
-# that optional fast-track.
+# ADMIN "nonfixed_high") carry no budget cap, so nothing can "cross" it —
+# but these POs still need to go through the same checked track as the
+# budget-forced ones. The Day-1 recipient(s) get the one-off "please check"
+# email the first time the PO is seen in this tier (no budget crossing
+# needed to trigger it), the normal ladder keeps escalating in parallel
+# until every item is marked Checked By, and then the PO gets the same
+# one-off Director notice 3 days later, regardless of amount. This set says
+# which (unit, routing-tier) pairs get that unconditional check-request +
+# Director-notice treatment.
 OPTIONAL_CHECK_TIERS = {
     ("PT1", "high"), ("PT2", "high"), ("PT3", "high"),
     ("SHARED", "high"), ("IT", "high"), ("ADMIN", "nonfixed_high"),
@@ -1498,9 +1511,16 @@ def send_unapproved_tech_po_alerts(test_filepath: str = None, test_today=None):
         if not (on_checked_track or optional_fast_track):
             continue
 
-        if on_checked_track and not (tracked and tracked.get("check_request_sent_at")):
-            # First time this PO has crossed into "checked" — tell the
-            # tier's usual recipient(s) to review and mark Checked By.
+        if (on_checked_track or optional_fast_track) and not (
+            tracked and tracked.get("check_request_sent_at")
+        ):
+            # First time this PO is seen either forced onto the checked
+            # track (budget crossed) or sitting in a no-cap/optional tier
+            # (OPTIONAL_CHECK_TIERS) — either way it needs every item
+            # Checked By before it can go to Director, so tell the tier's
+            # usual recipient(s) to review and mark Checked By. No budget
+            # crossing is required for the optional_fast_track case; being
+            # in that tier is enough on its own.
             check_request_sends.append(g)
 
         checked_at = tracked.get("checked_at") if tracked else None
@@ -1510,10 +1530,10 @@ def send_unapproved_tech_po_alerts(test_filepath: str = None, test_today=None):
             logger.info(f"[tech_po_alerts] PO {g['po_no']} fully Checked By as of {today}.")
 
         if checked_at is None:
-            # Budget-forced "checked" PO still waiting to be checked at all
-            # -> no further automated email this run beyond the request
-            # above. Optional-fast-track PO not checked yet -> falls
-            # through to the normal ladder below, unaffected.
+            # Still waiting to be checked at all (budget-forced or
+            # optional-tier, same handling now) -> no further automated
+            # email this run beyond the request above. The normal ladder
+            # in step 6 keeps running for it in the meantime, unaffected.
             continue
 
         days_since_check = _days_between(checked_at, today)
