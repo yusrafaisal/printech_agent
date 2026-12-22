@@ -91,9 +91,9 @@ logger = logging.getLogger(__name__)
 # inboxes an email landed in, who it "would have" gone to in production.
 TESTING = [
     {"name": "Yusra Faisal", "email": "yusra.faisal@printechpackages.com"},
-    {"name": "Yusra (test 2)", "email": "yusrafaisal67@gmail.com"},
-    {"name": "Yusra (test 3)", "email": "yusrafaisal68@gmail.com"},
-    {"name": "Yusra (test 4)", "email": "yf08967@st.habib.edu.pk"},
+    {"name": "Yusra (test 2)", "email": "REPLACE_WITH_YOUR_2ND_EMAIL"},
+    {"name": "Yusra (test 3)", "email": "REPLACE_WITH_YOUR_3RD_EMAIL"},
+    {"name": "Yusra (test 4)", "email": "REPLACE_WITH_YOUR_4TH_EMAIL"},
 ]
 
 MUHAMMAD   = {"name": "Muhammad Bin Sharif", "email": "bin.shareef@printechpackages.com"}
@@ -461,7 +461,7 @@ def create_tech_po_tables():
                 po_no           VARCHAR(50) PRIMARY KEY,
                 cost_center     VARCHAR(100),
                 unit            VARCHAR(20),
-                tier            VARCHAR(10),
+                tier            VARCHAR(20),
                 amount          NUMERIC(14,2),
                 po_date         DATE,
                 first_seen_at   DATE DEFAULT CURRENT_DATE,
@@ -496,7 +496,8 @@ def create_tech_po_tables():
                 ADD COLUMN IF NOT EXISTS check_request_sent_at   TIMESTAMP,
                 ADD COLUMN IF NOT EXISTS checked_at              DATE,
                 ADD COLUMN IF NOT EXISTS checked_notice_sent_at  TIMESTAMP,
-                ADD COLUMN IF NOT EXISTS escalation_final        BOOLEAN NOT NULL DEFAULT FALSE
+                ADD COLUMN IF NOT EXISTS escalation_final        BOOLEAN NOT NULL DEFAULT FALSE,
+                ALTER COLUMN tier TYPE VARCHAR(20)
         """))
         conn.execute(text("""
             CREATE TABLE IF NOT EXISTS tech_po_escalation_log (
