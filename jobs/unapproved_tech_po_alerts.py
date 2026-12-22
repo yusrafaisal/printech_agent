@@ -133,7 +133,7 @@ COST_CENTER_MAP = {
 TECH_PO_FILE = "fin_tlog_po_sf_tech.xls"
 
 TEST_MODE = True  # set to False to send to real recipients
-TEST_UNIT_FILTER = None  # e.g. "PT1" — when set, only POs for this unit are
+TEST_UNIT_FILTER = "PT1"  # e.g. "PT1" — when set, only POs for this unit are
                           # parsed/tracked/emailed this run (everything else
                           # in the file is ignored entirely). Leave None to
                           # process every unit as normal. See COST_CENTER_MAP
@@ -324,6 +324,15 @@ def _overflow_one_round(pending_groups: list[dict]) -> dict:
         for g in sorted(groups, key=lambda x: x["po_date"]):
             if running + g["total_amount"] > cfg["limit"]:
                 newly_flagged[g["po_no"]] = cfg["overflow"]
+                # Snapshot the numbers at the exact moment of overflow, for
+                # display in the check-request email — this is the only
+                # point where "limit" and "already consumed before this PO"
+                # are both in scope together. Only meaningful for
+                # overflow == "checked" (round 2 output); a "moved" PO
+                # doesn't get a check-request email, so these are harmless
+                # if overwritten by round 2's own flagging of the same PO.
+                g["budget_limit"] = cfg["limit"]
+                g["budget_consumed_before"] = running
             else:
                 running += g["total_amount"]
     return newly_flagged
@@ -1199,20 +1208,44 @@ def _build_check_request_email_html(recipient_name: str, g: dict, unit: str, as_
     the Director if it's still unapproved {CHECKED_NOTICE_DELAY_DAYS} days
     after that. The reason given for WHY it needs checking differs between
     the two cases — a no-cap tier never "exceeds a budget", there isn't one.
+    For the budget-overflow case, also shows the tier's monthly limit and
+    how much was already unapproved before this PO (snapshotted onto the
+    group by _overflow_one_round at the exact moment it was flagged).
     """
     unit_label = UNIT_LABELS.get(unit, unit)
     display_groups = _filter_zero_rate_for_display([g])
     table_html = _build_po_table_html(display_groups) if display_groups else ""
 
     if g.get("routing_mode") == "checked":
-        reason_html = (
-            f'PO <strong>{g["po_no"]}</strong> ({unit_label}) has pushed this month\'s unapproved-PO '
-            f'total past the budget for your tier.'
-        )
+        limit = g.get("budget_limit")
+        consumed_before = g.get("budget_consumed_before")
+        if limit is not None and consumed_before is not None:
+            total_with_this_po = consumed_before + g["total_amount"]
+            over_by = total_with_this_po - limit
+            reason_html = (
+                f'PO <strong>{g["po_no"]}</strong> ({unit_label}) has pushed this month\'s unapproved-PO '
+                f'total past the budget for your tier.'
+                f'<div style="margin-top:8px; font-size:12.5px; color:#5c4000;">'
+                f'Monthly budget for your tier: <strong>Rs. {limit:,.0f}</strong><br>'
+                f'Already unapproved this month (before this PO): <strong>Rs. {consumed_before:,.0f}</strong><br>'
+                f'This PO: <strong>Rs. {g["total_amount"]:,.0f}</strong><br>'
+                f'Total if this PO is included: <strong>Rs. {total_with_this_po:,.0f}</strong> '
+                f'(over budget by <strong>Rs. {over_by:,.0f}</strong>)'
+                f'</div>'
+            )
+        else:
+            # Shouldn't normally happen for routing_mode == "checked", but
+            # don't let a missing snapshot break the email — fall back to
+            # the plain statement with no numbers.
+            reason_html = (
+                f'PO <strong>{g["po_no"]}</strong> ({unit_label}) has pushed this month\'s unapproved-PO '
+                f'total past the budget for your tier.'
+            )
     else:
         reason_html = (
             f'PO <strong>{g["po_no"]}</strong> ({unit_label}) is above this tier\'s threshold and '
-            f'requires review regardless of this month\'s unapproved-PO total.'
+            f'requires review regardless of this month\'s unapproved-PO total — this tier has no '
+            f'monthly budget cap.'
         )
 
     return f"""
@@ -1303,6 +1336,12 @@ def _send_to_recipients(
     attachment_bytes: bytes | None = None,
     attachment_filename: str | None = None,
 ):
+    """
+    Sends ONE joint email with every recipient on the To: line together
+    (so a pair like Abdul Rafay + Irshad both see each other on the same
+    email and are "in the loop" — not two separate, private emails).
+    Still dedupes by address first.
+    """
     # Deduplicate by email address
     seen = set()
     unique = []
@@ -1311,32 +1350,47 @@ def _send_to_recipients(
             seen.add(r["email"].lower())
             unique.append(r)
 
-    sent, failed = [], []
-    for r in unique:
-        try:
-            msg = MIMEMultipart()
-            msg["From"]    = EMAIL_ADDRESS
-            msg["To"]      = r["email"]
-            msg["Subject"] = subject
-            msg.attach(MIMEText(html_body, "html", "utf-8"))
-            if attachment_bytes is not None:
-                part = MIMEApplication(attachment_bytes, _subtype="xlsx")
-                part.add_header(
-                    "Content-Disposition", "attachment",
-                    filename=attachment_filename or "Unapproved_POs.xlsx",
-                )
-                msg.attach(part)
-            with smtplib.SMTP(EMAIL_SMTP_HOST, EMAIL_SMTP_PORT) as server:
-                server.ehlo()
-                server.starttls()
-                server.login(EMAIL_ADDRESS, EMAIL_PASSWORD)
-                server.sendmail(EMAIL_ADDRESS, [r["email"]], msg.as_string())
-            sent.append(r["email"])
-            logger.info(f"[tech_po_alerts] Sent to {r['name']} <{r['email']}>")
-        except Exception as e:
-            failed.append(r["email"])
-            logger.error(f"[tech_po_alerts] Failed for {r['name']}: {e}")
+    if not unique:
+        return [], []
+
+    to_addresses = [r["email"] for r in unique]
+    try:
+        msg = MIMEMultipart()
+        msg["From"]    = EMAIL_ADDRESS
+        msg["To"]      = ", ".join(to_addresses)
+        msg["Subject"] = subject
+        msg.attach(MIMEText(html_body, "html", "utf-8"))
+        if attachment_bytes is not None:
+            part = MIMEApplication(attachment_bytes, _subtype="xlsx")
+            part.add_header(
+                "Content-Disposition", "attachment",
+                filename=attachment_filename or "Unapproved_POs.xlsx",
+            )
+            msg.attach(part)
+        with smtplib.SMTP(EMAIL_SMTP_HOST, EMAIL_SMTP_PORT) as server:
+            server.ehlo()
+            server.starttls()
+            server.login(EMAIL_ADDRESS, EMAIL_PASSWORD)
+            server.sendmail(EMAIL_ADDRESS, to_addresses, msg.as_string())
+        sent = to_addresses
+        names_str = ", ".join(f"{r['name']} <{r['email']}>" for r in unique)
+        logger.info(f"[tech_po_alerts] Sent joint email to {names_str}")
+        failed = []
+    except Exception as e:
+        sent, failed = [], to_addresses
+        logger.error(f"[tech_po_alerts] Failed to send joint email to {', '.join(to_addresses)}: {e}")
     return sent, failed
+
+
+def _joint_greeting_name(recipients: list[dict]) -> str:
+    """'Abdul Rafay / Irshad Hasan' style greeting for a joint email."""
+    seen = set()
+    unique_names = []
+    for r in recipients:
+        if r["name"] not in seen:
+            seen.add(r["name"])
+            unique_names.append(r["name"])
+    return " / ".join(unique_names)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -1604,10 +1658,9 @@ def send_unapproved_tech_po_alerts(test_filepath: str = None, test_today=None):
             continue
         unit_label = UNIT_LABELS.get(g["unit"], g["unit"])
         subject = f"Action Required (Checked By Needed): PO {g['po_no']} – {unit_label} – {as_on}"
-        for r in recipients:
-            html = _build_check_request_email_html(r["name"], g, g["unit"], as_on)
-            sent, _ = _send_to_recipients([r], subject, html)
-            total_sent += len(sent)
+        html = _build_check_request_email_html(_joint_greeting_name(recipients), g, g["unit"], as_on)
+        sent, _ = _send_to_recipients(recipients, subject, html)
+        total_sent += len(sent)
         _log_escalation(g["po_no"], 1, recipients)
         _mark_check_requested(g["po_no"])
 
@@ -1615,10 +1668,11 @@ def send_unapproved_tech_po_alerts(test_filepath: str = None, test_today=None):
     checked_recipients = _get_checked_notice_recipients()
     for g in checked_notice_sends:
         subject = f"Action Required (Checked - Escalated to Director): PO {g['po_no']} – {UNIT_LABELS.get(g['unit'], g['unit'])} – {as_on}"
-        for r in checked_recipients:
-            html = _build_checked_notice_email_html(r["name"], g, g["unit"], g["checked_at"], as_on)
-            sent, _ = _send_to_recipients([r], subject, html)
-            total_sent += len(sent)
+        html = _build_checked_notice_email_html(
+            _joint_greeting_name(checked_recipients), g, g["unit"], g["checked_at"], as_on
+        )
+        sent, _ = _send_to_recipients(checked_recipients, subject, html)
+        total_sent += len(sent)
         _log_escalation(g["po_no"], 3, checked_recipients)
         _send_checked_notice(g["po_no"], checked_recipients)
 
@@ -1646,11 +1700,14 @@ def send_unapproved_tech_po_alerts(test_filepath: str = None, test_today=None):
         else:
             # PO/item data is now rendered as a table in the email body
             # itself (_build_po_table_html) — no Excel attachment needed.
-            # Only the greeting in the body text differs per recipient.
-            for r in recipients:
-                html = _build_email_body_html(r["name"], display_po_groups, unit, tier, stage, as_on)
-                sent, _ = _send_to_recipients([r], subject, html)
-                total_sent += len(sent)
+            # One joint email to every recipient in this bucket, so a
+            # multi-person stage (e.g. a mid-tier HOD pair) sees each
+            # other on the same email instead of getting separate ones.
+            html = _build_email_body_html(
+                _joint_greeting_name(recipients), display_po_groups, unit, tier, stage, as_on
+            )
+            sent, _ = _send_to_recipients(recipients, subject, html)
+            total_sent += len(sent)
 
         for g in po_groups:
             _log_escalation(g["po_no"], stage, recipients)
