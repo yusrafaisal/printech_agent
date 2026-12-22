@@ -259,12 +259,17 @@ def _row_html(i, r, highlight_age: bool) -> str:
         if highlight_age
         else "border:1px solid #333;padding:6px;text-align:center;"
     )
+    amount_style = (
+        "border:1px solid #333;padding:6px;text-align:right;color:#c00000;font-weight:bold;"
+        if highlight_age
+        else "border:1px solid #333;padding:6px;text-align:right;"
+    )
     return f"""
           <tr>
             <td style="border:1px solid #333;padding:6px;text-align:center;">{i}</td>
             <td style="border:1px solid #333;padding:6px;text-align:center;">{r.get('invoice_date') or ''}</td>
             <td style="border:1px solid #333;padding:6px;text-align:center;">{r.get('invoice_no','')}</td>
-            <td style="border:1px solid #333;padding:6px;text-align:right;">{(r.get('overdue_amount') or 0):,.0f}</td>
+            <td style="{amount_style}">{(r.get('overdue_amount') or 0):,.0f}</td>
             <td style="border:1px solid #333;padding:6px;text-align:center;">{int(r.get('credit_days')) if r.get('credit_days') is not None else ''}</td>
             <td style="{age_style}">{int(r.get('due_days'))}</td>
           </tr>"""

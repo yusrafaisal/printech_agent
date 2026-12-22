@@ -93,18 +93,22 @@ from database import get_engine
 logger = logging.getLogger(__name__)
 
 # ── Recipients ────────────────────────────────────────────────────────────────
-# TEST_MODE recipient pool: fill in your 3-4 real inboxes here. Every real
-# recipient (MUHAMMAD, IRSHAD, RAFAY, ...) gets consistently mapped onto one
-# of these — same real person always lands in the same test inbox, different
-# real people land in different test inboxes (round-robin, see
-# _test_recipient_for below) — so you can tell, just from which of your
-# inboxes an email landed in, who it "would have" gone to in production.
-TESTING = [
-    {"name": "Yusra Faisal", "email": "yusra.faisal@printechpackages.com"},
-    {"name": "Yusra (test 2)", "email": "yusra.faisal@printechpackages.com"},
-    {"name": "Yusra (test 3)", "email": "yusra.faisal@printechpackages.com"},
-    {"name": "Yusra (test 4)", "email": "yusra.faisal@printechpackages.com"},
-]
+# TEST_MODE, PT1-only internal test run: every stage's real recipients keep
+# their real NAME in the email (so you can tell who it's "for"), but the
+# ADDRESS is redirected to whichever team member is standing in for that
+# role this round — fill in the 4 real inboxes below.
+#   stage 1 (Day 1, first-tier person)  -> TEST_STAGE_RECIPIENTS[1]
+#   stage 2 (Day 2, HOD)                -> TEST_STAGE_RECIPIENTS[2]
+#   stage 3 (Day 3, Finance / Imran)    -> TEST_STAGE_RECIPIENTS[3]  (you)
+#   stage 4 (Day 4, Director)           -> TEST_STAGE_RECIPIENTS[4]  (your manager)
+# TODO: paste in the 2 missing addresses (first-tier person, HOD) once you
+# have them from your teammates.
+TEST_STAGE_RECIPIENTS = {
+    1: {"name": "First-tier tester",  "email": "abdul.razzaq@printechpackages.com"},
+    2: {"name": "HOD tester",         "email": "Arbaaz.shakir@printechpackages.com"},
+    3: {"name": "Finance tester",     "email": "yusra.faisal@printechpackages.com"},  # you, standing in for Imran
+    4: {"name": "Director tester",    "email": "erp.support@printechpackages.com"},           # your manager
+}
 
 MUHAMMAD   = {"name": "Muhammad Bin Sharif", "email": "bin.shareef@printechpackages.com"}
 IRSHAD     = {"name": "Irshad Hasan",        "email": "irshad.hasan@printechpackages.com"}
@@ -133,12 +137,11 @@ COST_CENTER_MAP = {
 TECH_PO_FILE = "fin_tlog_po_sf_tech.xls"
 
 TEST_MODE = True  # set to False to send to real recipients
-TEST_UNIT_FILTER = "PT2"  # e.g. "PT1" — when set, only POs for this unit are
-                          # parsed/tracked/emailed this run (everything else
-                          # in the file is ignored entirely). Leave None to
-                          # process every unit as normal. See COST_CENTER_MAP
-                          # above for valid values (PT1, PT2, PT3, SHARED,
-                          # ADMIN, IT).
+TEST_UNIT_FILTER = "PT1"  # internal test round: only PT1 is parsed/tracked/
+                          # emailed this run (everything else in the file is
+                          # ignored entirely). Set back to None to process
+                          # every unit as normal. See COST_CENTER_MAP above
+                          # for other valid values (PT2, PT3, SHARED, ADMIN, IT).
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -245,6 +248,35 @@ BUDGET_TIERS = {
 # one-off Director notice 3 days later, regardless of amount. This set says
 # which (unit, routing-tier) pairs get that unconditional check-request +
 # Director-notice treatment.
+# Per-person monthly approval thresholds (distinct from BUDGET_TIERS, which
+# is the shared "unapproved PO" cap per tier/bucket). These are each HOD's
+# own individual cap on how much THEY personally approve in a month —
+# used only to show "approved so far / their own threshold" in emails.
+# Keyed by unit -> {full name (matches the NAME dicts above) -> Rs amount}.
+# ADMIN is special-cased separately below since Naveed has two different
+# thresholds depending on Fixed/Non-Fixed.
+INDIVIDUAL_THRESHOLDS = {
+    "PT1":    {MUHAMMAD["name"]: 400_000, RAFAY["name"]: 500_000, IRSHAD["name"]: 500_000},
+    "PT2":    {ARSALAN["name"]: 200_000, IRSHAD["name"]: 200_000, ALI_RAGHIB["name"]: 200_000},
+    "PT3":    {TABISH["name"]: 500_000, ANNUS["name"]: 500_000, ASAD_S["name"]: 500_000},
+    "SHARED": {IRSHAD["name"]: 150_000},
+    "IT":     {WAQAS["name"]: 287_550},
+}
+# ADMIN: Naveed's individual threshold depends on the PO's Fixed/Non-Fixed
+# type, same split as BUDGET_TIERS' ("ADMIN", "fixed") / ("ADMIN", "nonfixed_low").
+INDIVIDUAL_THRESHOLDS_ADMIN_BY_TIER = {
+    "fixed":        {NAVEED["name"]: 2_011_600},
+    "nonfixed_low": {NAVEED["name"]: 363_400},
+}
+
+
+def _individual_thresholds_for(unit: str, tier: str) -> dict:
+    """{recipient full name -> their own monthly approval threshold}, for this unit/tier."""
+    if unit == "ADMIN":
+        return INDIVIDUAL_THRESHOLDS_ADMIN_BY_TIER.get(tier, {})
+    return INDIVIDUAL_THRESHOLDS.get(unit, {})
+
+
 OPTIONAL_CHECK_TIERS = {
     ("PT1", "high"), ("PT2", "high"), ("PT3", "high"),
     ("SHARED", "high"), ("IT", "high"), ("ADMIN", "nonfixed_high"),
@@ -383,30 +415,17 @@ def _apply_budget_overflow(pending_groups: list[dict]) -> dict:
     return all_flags
 
 
-_TEST_RECIPIENT_CACHE: dict[str, dict] = {}  # real email -> assigned test recipient
-
-
-def _test_recipient_for(real_recipient: dict) -> dict:
+def _test_recipient_for_stage(stage: int) -> dict:
     """
-    Deterministically map one real recipient onto one of the TESTING
-    inboxes. The same real person always maps to the same test inbox (so
-    re-running the job doesn't scatter their emails around); different real
-    people are spread round-robin across the TESTING pool so distinct
-    inboxes correspond to distinct real recipients where possible. The
-    subject/body still carry the real recipient's name
-    (_build_email_body_html etc. are called with the real name), so each
-    email tells you which real person it's standing in for even though the
-    address it's actually sent to is one of yours.
+    This test round maps by ROLE (stage), not by individual person:
+    whoever is the real stage-1/2/3/4 recipient, the address goes to
+    whichever teammate is standing in for that role (TEST_STAGE_RECIPIENTS).
     """
-    key = real_recipient["email"].lower()
-    if key not in _TEST_RECIPIENT_CACHE:
-        idx = len(_TEST_RECIPIENT_CACHE) % len(TESTING)
-        _TEST_RECIPIENT_CACHE[key] = TESTING[idx]
-    return _TEST_RECIPIENT_CACHE[key]
+    return TEST_STAGE_RECIPIENTS.get(stage, TEST_STAGE_RECIPIENTS[1])
 
 
 def _get_stage_recipients(unit: str, tier: str, stage: int) -> list[dict]:
-    """Recipients for a given unit/tier at a given escalation stage (1, 2 or 3)."""
+    """Recipients for a given unit/tier at a given escalation stage (1-4)."""
     if TEST_MODE:
         if stage < 1:
             return []
@@ -415,9 +434,14 @@ def _get_stage_recipients(unit: str, tier: str, stage: int) -> list[dict]:
         except KeyError:
             return []
         # Keep the real person's name (so the email text/subject still shows
-        # who it's "for"), but redirect the address to one of yours.
+        # who it's "for"), but redirect the address to whichever teammate is
+        # standing in for this stage's role this test round. If a stage has
+        # 2 real recipients (e.g. an HOD pair), both get the same test
+        # address — _send_to_recipients dedupes it to one email, with both
+        # real names still shown in the joint greeting.
+        test_recipient = _test_recipient_for_stage(stage)
         return [
-            {"name": r["name"], "email": _test_recipient_for(r)["email"]}
+            {"name": r["name"], "email": test_recipient["email"]}
             for r in real
         ]
     try:
@@ -430,20 +454,30 @@ def _get_stage_recipients(unit: str, tier: str, stage: int) -> list[dict]:
 
 def _stage_for_days(days_pending: int) -> int:
     """
-    Map elapsed calendar days to an escalation stage, per the manager's
-    matrix:  Day 1 -> stage 1, Day 3 -> stage 2, Day 4 -> stage 3,
-    Day 10 -> stage 4. Day 2 (and days 5-9) introduce no new stage — the
-    PO just stays at whatever stage it already reached.
+    Map elapsed calendar days to an escalation stage — internal test
+    round: Day 1 -> stage 1, Day 2 -> stage 2, Day 3 -> stage 3,
+    Day 4 -> stage 4 (production matrix is Day 1/3/4/10; restore that
+    before going live — see the commented-out block below).
     """
-    if days_pending >= 10:
-        return 4
     if days_pending >= 4:
-        return 3
+        return 4
     if days_pending >= 3:
+        return 3
+    if days_pending >= 2:
         return 2
     if days_pending >= 1:
         return 1
     return 0
+    # Production matrix (Day 1/3/4/10) — restore this when done testing:
+    # if days_pending >= 10:
+    #     return 4
+    # if days_pending >= 4:
+    #     return 3
+    # if days_pending >= 3:
+    #     return 2
+    # if days_pending >= 1:
+    #     return 1
+    # return 0
 
 
 def _days_between(start_date, end_date) -> int:
@@ -1199,7 +1233,7 @@ def _build_email_body_html(
         <strong style="color:#8a1f1f;">Un-Approved</strong> as on
         <strong>{as_on}</strong>. Kindly review and approve at your earliest.</p>
 
-        {_individual_approved_html(recipients, approved_this_month)}
+        {_individual_approved_html(recipients, approved_this_month, tier_limit=BUDGET_TIERS.get((unit, tier), {}).get("limit"), individual_limits=_individual_thresholds_for(unit, tier))}
 
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
                style="background-color:#f7f8fa; border:1px solid #dfe2e8; border-left:4px solid #2c3e6e; border-radius:6px; margin:16px 0;">
@@ -1234,23 +1268,42 @@ def _build_email_body_html(
 def _get_checked_notice_recipients() -> list[dict]:
     """Recipient(s) for the one-off 'checked, still unapproved 3 days later' notice: always the Director."""
     if TEST_MODE:
-        return [{"name": ANAS["name"], "email": _test_recipient_for(ANAS)["email"]}]
+        return [{"name": ANAS["name"], "email": _test_recipient_for_stage(4)["email"]}]
     return [ANAS]
 
 
-def _individual_approved_html(recipients: list[dict], approved_this_month: dict) -> str:
+def _individual_approved_html(
+    recipients: list[dict],
+    approved_this_month: dict,
+    tier_limit: float = None,
+    individual_limits: dict = None,
+) -> str:
     """
     'Approved this month so far' line, one amount per recipient, for a
     joint email — so each HOD can see both the combined overflow AND
-    their own personal running total since the start of the month.
+    their own personal running total since the start of the month,
+    against their OWN individual threshold (INDIVIDUAL_THRESHOLDS) —
+    not the shared tier budget, since each person on a tier can have a
+    different personal cap (e.g. PT1: Muhammad 400k, Rafay/Irshad 500k).
+
+    individual_limits: {recipient name -> their own threshold}, from
+    _individual_thresholds_for(unit, tier). Falls back to tier_limit
+    (the shared BUDGET_TIERS cap) for any recipient with no individual
+    threshold on file. If neither is available, shows the amount alone.
+
     Returns "" if there's nothing to show (no recipients / no data).
     """
     if not recipients or approved_this_month is None:
         return ""
+    individual_limits = individual_limits or {}
     parts = []
     for r in recipients:
         amt = _approved_amount_for(approved_this_month, r["name"])
-        parts.append(f'{r["name"]}: <strong>Rs. {amt:,.0f}</strong>')
+        limit = individual_limits.get(r["name"], tier_limit)
+        if limit is not None:
+            parts.append(f'{r["name"]}: <strong>Rs. {amt:,.0f}</strong> / Rs. {limit:,.0f}')
+        else:
+            parts.append(f'{r["name"]}: <strong>Rs. {amt:,.0f}</strong> (no cap on file)')
     if not parts:
         return ""
     return (
@@ -1302,7 +1355,7 @@ def _build_check_request_email_html(
                 f'Total if this PO is included: <strong>Rs. {total_with_this_po:,.0f}</strong> '
                 f'(over budget by <strong>Rs. {over_by:,.0f}</strong>)'
                 f'</div>'
-                f'{_individual_approved_html(recipients, approved_this_month)}'
+                f'{_individual_approved_html(recipients, approved_this_month, tier_limit=limit, individual_limits=_individual_thresholds_for(unit, g["tier"]))}'
             )
         else:
             # Shouldn't normally happen for routing_mode == "checked", but
@@ -1317,7 +1370,7 @@ def _build_check_request_email_html(
             f'PO <strong>{g["po_no"]}</strong> ({unit_label}) is above this tier\'s threshold and '
             f'requires review regardless of this month\'s unapproved-PO total — this tier has no '
             f'monthly budget cap.'
-            f'{_individual_approved_html(recipients, approved_this_month)}'
+            f'{_individual_approved_html(recipients, approved_this_month, individual_limits=_individual_thresholds_for(unit, g["tier"]))}'
         )
 
     return f"""
