@@ -91,9 +91,9 @@ logger = logging.getLogger(__name__)
 # inboxes an email landed in, who it "would have" gone to in production.
 TESTING = [
     {"name": "Yusra Faisal", "email": "yusra.faisal@printechpackages.com"},
-    {"name": "Yusra (test 2)", "email": "REPLACE_WITH_YOUR_2ND_EMAIL"},
-    {"name": "Yusra (test 3)", "email": "REPLACE_WITH_YOUR_3RD_EMAIL"},
-    {"name": "Yusra (test 4)", "email": "REPLACE_WITH_YOUR_4TH_EMAIL"},
+    {"name": "Yusra (test 2)", "email": "yusrafaisal67@gmail.com"},
+    {"name": "Yusra (test 3)", "email": "yusrafaisal68@gmail.com"},
+    {"name": "Yusra (test 4)", "email": "yf08967@st.habib.edu.pk"},
 ]
 
 MUHAMMAD   = {"name": "Muhammad Bin Sharif", "email": "bin.shareef@printechpackages.com"}
