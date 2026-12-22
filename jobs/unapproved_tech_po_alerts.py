@@ -83,9 +83,17 @@ from database import get_engine
 logger = logging.getLogger(__name__)
 
 # ── Recipients ────────────────────────────────────────────────────────────────
+# TEST_MODE recipient pool: fill in your 3-4 real inboxes here. Every real
+# recipient (MUHAMMAD, IRSHAD, RAFAY, ...) gets consistently mapped onto one
+# of these — same real person always lands in the same test inbox, different
+# real people land in different test inboxes (round-robin, see
+# _test_recipient_for below) — so you can tell, just from which of your
+# inboxes an email landed in, who it "would have" gone to in production.
 TESTING = [
     {"name": "Yusra Faisal", "email": "yusra.faisal@printechpackages.com"},
-    # {"name": "Basit Shakeel", "email": "erp.support@printechpackages.com"},
+    {"name": "Yusra (test 2)", "email": "yusrafaisal68@gmail.com"},
+    {"name": "Yusra (test 3)", "email": "yusrafaisal67@gmail.com"},
+    {"name": "Yusra (test 4)", "email": "yf08967@st.habib.edu.pk"},
 ]
 
 MUHAMMAD   = {"name": "Muhammad Bin Sharif", "email": "bin.shareef@printechpackages.com"}
@@ -158,7 +166,9 @@ ROUTING = {
         "high": {1: [IRSHAD],                2: [IRSHAD],              3: [IMRAN], 4: [ANAS]},
     },
     "ADMIN": {
-        "all":  {1: [NAVEED],                2: [NAVEED],              3: [IMRAN], 4: [ANAS]},
+        "fixed":         {1: [NAVEED],       2: [NAVEED],              3: [IMRAN], 4: [ANAS]},
+        "nonfixed_low":  {1: [NAVEED],       2: [NAVEED],              3: [IMRAN], 4: [ANAS]},
+        "nonfixed_high": {1: [NAVEED],       2: [NAVEED],              3: [IMRAN], 4: [ANAS]},
     },
     "IT": {
         "low":  {1: [WAQAS],                 2: [WAQAS],               3: [IMRAN], 4: [ANAS]},
@@ -174,7 +184,74 @@ STAGE_LABELS = {
 }
 
 
-def _get_tier(unit: str, amount: float) -> str:
+# ══════════════════════════════════════════════════════════════════════════════
+# BUDGET / OVERFLOW CONFIG  (manager's "limit exceeded" + "PO is Checked" rows)
+#
+# Each person/pair who is the standard Day-1 recipient for a tier has a cap
+# on how much *currently-unapproved* PO value may sit with them. Per PO
+# group this is evaluated FIFO by PO date: the oldest unapproved POs in a
+# bucket stay "standard" first; once the running total would cross the
+# limit, that PO and every PO after it (by date) become overflow and are
+# excluded from the bucket's running total going forward (someone else now
+# owns getting them moving). Once a PO is flagged overflow it is STICKY —
+# it stays on that track for the rest of its life, even if the bucket later
+# drops back under budget.
+#
+# overflow == "moved":   the PO is fully re-routed onto the target tier's
+#                         standard escalation (Day1/3/4/10, using that
+#                         tier's own recipients) — i.e. it behaves exactly
+#                         like a PO that was always in `move_to`'s tier.
+# overflow == "checked":  there's no one else to hand it to — the Day1
+#                         recipient(s) must mark every line item's
+#                         "Checked By" before anything else happens. No
+#                         automated email goes out until that happens; once
+#                         every item is checked, the PO gets ONE notice to
+#                         the Director 3 calendar days after the check date
+#                         (if it's still unapproved then), and nothing
+#                         further after that.
+# ══════════════════════════════════════════════════════════════════════════════
+
+BUDGET_TIERS = {
+    # (unit, budget_tier) -> {"limit": PKR cap, "overflow": "moved"|"checked", "move_to": target tier or None}
+    ("PT1", "low"):  {"limit": 400_000,   "overflow": "moved",   "move_to": "mid"},
+    ("PT1", "mid"):  {"limit": 1_000_000, "overflow": "checked", "move_to": None},
+    ("PT2", "low"):  {"limit": 200_000,   "overflow": "moved",   "move_to": "mid"},
+    ("PT2", "mid"):  {"limit": 400_000,   "overflow": "checked", "move_to": None},
+    ("PT3", "low"):  {"limit": 500_000,   "overflow": "moved",   "move_to": "mid"},
+    ("PT3", "mid"):  {"limit": 1_000_000, "overflow": "checked", "move_to": None},
+    ("SHARED", "low"):         {"limit": 150_000,   "overflow": "checked", "move_to": None},
+    ("IT", "low"):              {"limit": 287_550,   "overflow": "checked", "move_to": None},
+    ("ADMIN", "fixed"):         {"limit": 2_011_600, "overflow": "checked", "move_to": None},
+    ("ADMIN", "nonfixed_low"):  {"limit": 363_400,   "overflow": "checked", "move_to": None},
+}
+
+# Tiers with NO entry above (PT1/2/3 "high", SHARED/IT "high",
+# ADMIN "nonfixed_high") carry no budget cap. They still get an
+# unconditional, optional fast-track: if the Day-1 recipient(s) check every
+# item on the PO, it gets the same one-off Director notice 3 days later,
+# regardless of amount. If nobody checks it, it just runs the normal
+# standard escalation. This set says which (unit, routing-tier) pairs get
+# that optional fast-track.
+OPTIONAL_CHECK_TIERS = {
+    ("PT1", "high"), ("PT2", "high"), ("PT3", "high"),
+    ("SHARED", "high"), ("IT", "high"), ("ADMIN", "nonfixed_high"),
+}
+
+CHECKED_NOTICE_DELAY_DAYS = 3
+
+
+def _is_fixed_po(fixed_type: str) -> bool:
+    """
+    True if the "Fixed Type" column marks this line as a Fixed PO.
+    ASSUMPTION (please confirm against real data): the column holds the
+    literal text "Fixed" for fixed POs and something else/blank otherwise.
+    Adjust this if the real values look different once you see live data.
+    """
+    val = (fixed_type or "").strip().lower()
+    return val == "fixed"
+
+
+def _get_tier(unit: str, amount: float, fixed_type: str = "") -> str:
     if unit in ("PT1", "PT2", "PT3"):
         if amount <= 50_000:   return "low"
         if amount <= 200_000:  return "mid"
@@ -182,16 +259,145 @@ def _get_tier(unit: str, amount: float) -> str:
     elif unit == "SHARED":
         return "low" if amount <= 200_000 else "high"
     elif unit == "ADMIN":
-        return "all"
+        if _is_fixed_po(fixed_type):
+            return "fixed"
+        return "nonfixed_low" if amount <= 50_000 else "nonfixed_high"
     elif unit == "IT":
         return "low" if amount <= 100_000 else "high"
     return "high"
 
 
+def _po_is_fully_checked(g: dict) -> bool:
+    """
+    True once EVERY line item on this PO has a non-blank "Checked By"
+    (per your call: any single unchecked item means the PO isn't checked
+    yet).
+    """
+    items = g.get("items") or []
+    return bool(items) and all((it.get("checked_by") or "").strip() for it in items)
+
+
+def _budget_bucket_key(g: dict) -> tuple:
+    """
+    Budget is monthly, not lifetime: each person's/pair's cap resets every
+    calendar month, counting only the POs dated in that same month (e.g.
+    December's budget only sums POs dated 1-30 Dec). The bucket is keyed
+    by the PO's own date, so it never shifts once set.
+    """
+    return (g["unit"], g["budget_tier"], g["po_date"].year, g["po_date"].month)
+
+
+def _overflow_one_round(pending_groups: list[dict]) -> dict:
+    """
+    One FIFO pass: for each (unit, budget_tier, year, month) bucket that
+    has a configured budget, walk its POs oldest-PO-date-first and
+    accumulate total_amount; the first PO that would push the running
+    total past the limit — and every PO after it in date order — is
+    flagged overflow and excluded from the running total from then on.
+    Returns {po_no: "moved" | "checked"} for POs newly flagged this round.
+    """
+    by_bucket: dict[tuple, list] = {}
+    for g in pending_groups:
+        cfg = BUDGET_TIERS.get((g["unit"], g["budget_tier"]))
+        if not cfg:
+            continue  # no budget on this tier — handled via OPTIONAL_CHECK_TIERS only
+        by_bucket.setdefault(_budget_bucket_key(g), []).append(g)
+
+    newly_flagged: dict[str, str] = {}
+    for bucket_key, groups in by_bucket.items():
+        unit, budget_tier = bucket_key[0], bucket_key[1]
+        cfg = BUDGET_TIERS[(unit, budget_tier)]
+        running = 0.0
+        for g in sorted(groups, key=lambda x: x["po_date"]):
+            if running + g["total_amount"] > cfg["limit"]:
+                newly_flagged[g["po_no"]] = cfg["overflow"]
+            else:
+                running += g["total_amount"]
+    return newly_flagged
+
+
+def _apply_budget_overflow(pending_groups: list[dict]) -> dict:
+    """
+    pending_groups: every PO group that is STILL on "standard" routing
+    (i.e. not already sticky-flagged "checked" from a previous run), each
+    carrying its "unit" and "budget_tier".
+
+    Runs the FIFO budget check in two cascading rounds so that a PO moved
+    off a "low" budget onto a tier's pair (e.g. Muhammad -> Rafay+Irshad)
+    also counts toward THAT tier's own combined budget, and can itself tip
+    it into the "checked" track:
+
+      Round 1 ("moved" tiers): POs that cross their single-person budget
+      are reassigned onto the paired tier (budget_tier/tier updated) and
+      stay "standard" so they're eligible for round 2.
+
+      Round 2 ("checked" tiers): re-grouped with the round-1 arrivals
+      folded in, POs that cross the combined budget are flagged "checked"
+      for good (sticky, terminal).
+
+    Returns {po_no: "moved" | "checked"} — "moved" entries are informational
+    (budget_tier/tier have already been updated on the group in place);
+    "checked" entries are the ones the caller needs to act on (send the
+    one-off check-request notice).
+    """
+    # Round 1
+    round1_flags = _overflow_one_round(pending_groups)
+    all_flags = dict(round1_flags)
+    for po_no, mode in round1_flags.items():
+        if mode != "moved":
+            continue
+        g = next(x for x in pending_groups if x["po_no"] == po_no)
+        cfg = BUDGET_TIERS[(g["unit"], g["budget_tier"])]
+        g["budget_tier"] = cfg["move_to"]
+        g["tier"] = cfg["move_to"]
+
+    # Round 2 — only POs not already terminal from round 1 are re-evaluated;
+    # round-1 "moved" POs now sit in their new (reassigned) bucket.
+    round2_candidates = [g for g in pending_groups if all_flags.get(g["po_no"]) != "checked"]
+    round2_flags = _overflow_one_round(round2_candidates)
+    for po_no, mode in round2_flags.items():
+        all_flags[po_no] = mode  # "checked" always wins / overwrites a round-1 "moved"
+
+    return all_flags
+
+
+_TEST_RECIPIENT_CACHE: dict[str, dict] = {}  # real email -> assigned test recipient
+
+
+def _test_recipient_for(real_recipient: dict) -> dict:
+    """
+    Deterministically map one real recipient onto one of the TESTING
+    inboxes. The same real person always maps to the same test inbox (so
+    re-running the job doesn't scatter their emails around); different real
+    people are spread round-robin across the TESTING pool so distinct
+    inboxes correspond to distinct real recipients where possible. The
+    subject/body still carry the real recipient's name
+    (_build_email_body_html etc. are called with the real name), so each
+    email tells you which real person it's standing in for even though the
+    address it's actually sent to is one of yours.
+    """
+    key = real_recipient["email"].lower()
+    if key not in _TEST_RECIPIENT_CACHE:
+        idx = len(_TEST_RECIPIENT_CACHE) % len(TESTING)
+        _TEST_RECIPIENT_CACHE[key] = TESTING[idx]
+    return _TEST_RECIPIENT_CACHE[key]
+
+
 def _get_stage_recipients(unit: str, tier: str, stage: int) -> list[dict]:
     """Recipients for a given unit/tier at a given escalation stage (1, 2 or 3)."""
     if TEST_MODE:
-        return TESTING if stage >= 1 else []
+        if stage < 1:
+            return []
+        try:
+            real = ROUTING[unit][tier][stage]
+        except KeyError:
+            return []
+        # Keep the real person's name (so the email text/subject still shows
+        # who it's "for"), but redirect the address to one of yours.
+        return [
+            {"name": r["name"], "email": _test_recipient_for(r)["email"]}
+            for r in real
+        ]
     try:
         return ROUTING[unit][tier][stage]
     except KeyError:
@@ -282,9 +488,15 @@ def create_tech_po_tables():
         # whatever current_stage/po_date it happened to have from testing.
         conn.execute(text("""
             ALTER TABLE tech_po_tracking
-                ADD COLUMN IF NOT EXISTS day4_sent_at    TIMESTAMP,
-                ADD COLUMN IF NOT EXISTS day4_recipients TEXT,
-                ADD COLUMN IF NOT EXISTS first_seen_at   DATE DEFAULT CURRENT_DATE
+                ADD COLUMN IF NOT EXISTS day4_sent_at           TIMESTAMP,
+                ADD COLUMN IF NOT EXISTS day4_recipients        TEXT,
+                ADD COLUMN IF NOT EXISTS first_seen_at          DATE DEFAULT CURRENT_DATE,
+                ADD COLUMN IF NOT EXISTS budget_tier             VARCHAR(20),
+                ADD COLUMN IF NOT EXISTS routing_mode            VARCHAR(10) NOT NULL DEFAULT 'standard',
+                ADD COLUMN IF NOT EXISTS check_request_sent_at   TIMESTAMP,
+                ADD COLUMN IF NOT EXISTS checked_at              DATE,
+                ADD COLUMN IF NOT EXISTS checked_notice_sent_at  TIMESTAMP,
+                ADD COLUMN IF NOT EXISTS escalation_final        BOOLEAN NOT NULL DEFAULT FALSE
         """))
         conn.execute(text("""
             CREATE TABLE IF NOT EXISTS tech_po_escalation_log (
@@ -305,48 +517,124 @@ def create_tech_po_tables():
 
 def _get_tracking_map() -> dict:
     """
-    Return {po_no: {"stage": int, "tier": str, "unit": str, "first_seen_at": date}}
-    for every PO not yet marked approved.
+    Return {po_no: {...}} for every PO not yet marked approved. Fields:
 
-    `tier` is whatever was locked in the first time this PO was seen (see
-    _upsert_tracking_base) — it is NOT recomputed from today's amount, so a
-    later edit to the PO (new line item, changed rate/amount) can't bump it
-    into a different tier mid-escalation and reroute it to a different person.
+    `tier` is the ROUTING-lookup tier — whatever was locked in the first
+    time this PO was seen, EXCEPT that a "moved" PO has this overridden to
+    its target tier (e.g. a PT1 "low" PO that blew Muhammad's budget has
+    tier="mid" here, so it's routed exactly like a normal mid-tier PO).
+    It is NOT recomputed from today's amount, so a later edit to the PO
+    can't bump it into a different tier mid-escalation.
+
+    `budget_tier` is the PO's own amount/type bucket (low/mid/high,
+    fixed/nonfixed_...) — used to group it for budget-overflow purposes.
+    This stays the PO's real bucket even after it's "moved" elsewhere.
+
+    `routing_mode` is "standard", "moved" or "checked" — sticky once it
+    leaves "standard" (see BUDGET_TIERS docstring above).
+
+    `checked_at` / `checked_notice_sent_at` / `escalation_final` track the
+    "PO is Checked" fast-track: the date every item first had a Checked By
+    name, when the resulting one-off Director notice was sent, and whether
+    this PO's automated escalation is done for good (no more emails ever).
 
     `first_seen_at` is the date this job first noticed the PO unapproved.
-    It's no longer used to compute escalation stage (stage is based on the
-    PO's real date again — see send_unapproved_tech_po_alerts) and is kept
-    only as historical metadata.
+    It's no longer used to compute escalation stage and is kept only as
+    historical metadata.
     """
     engine = get_engine()
     with engine.connect() as conn:
         rows = conn.execute(text(
-            "SELECT po_no, current_stage, tier, unit, first_seen_at "
+            "SELECT po_no, current_stage, tier, unit, first_seen_at, "
+            "budget_tier, routing_mode, check_request_sent_at, checked_at, "
+            "checked_notice_sent_at, escalation_final "
             "FROM tech_po_tracking WHERE approved_at IS NULL"
         )).fetchall()
-    return {r[0]: {"stage": r[1], "tier": r[2], "unit": r[3], "first_seen_at": r[4]} for r in rows}
+    return {
+        r[0]: {
+            "stage": r[1], "tier": r[2], "unit": r[3], "first_seen_at": r[4],
+            "budget_tier": r[5], "routing_mode": r[6], "check_request_sent_at": r[7],
+            "checked_at": r[8], "checked_notice_sent_at": r[9], "escalation_final": r[10],
+        }
+        for r in rows
+    }
 
 
 def _upsert_tracking_base(g: dict):
-    """Insert a tracking row for a newly-seen PO, or refresh its amount/supplier if it already exists."""
+    """
+    Insert a tracking row for a newly-seen PO, or refresh its amount/
+    supplier/budget-overflow state if it already exists. tier/budget_tier/
+    routing_mode are only ever written here from what's already been
+    decided for `g` this run (fresh for a new PO, carried forward sticky
+    for a tracked one) — see send_unapproved_tech_po_alerts.
+    """
     engine = get_engine()
     with engine.connect() as conn:
         conn.execute(text("""
-            INSERT INTO tech_po_tracking (po_no, cost_center, unit, tier, amount, po_date, supplier)
-            VALUES (:po_no, :cost_center, :unit, :tier, :amount, :po_date, :supplier)
+            INSERT INTO tech_po_tracking
+                (po_no, cost_center, unit, tier, budget_tier, routing_mode, amount, po_date, supplier)
+            VALUES
+                (:po_no, :cost_center, :unit, :tier, :budget_tier, :routing_mode, :amount, :po_date, :supplier)
             ON CONFLICT (po_no) DO UPDATE SET
-                amount     = EXCLUDED.amount,
-                supplier   = EXCLUDED.supplier,
-                updated_at = NOW()
+                amount       = EXCLUDED.amount,
+                supplier     = EXCLUDED.supplier,
+                tier         = EXCLUDED.tier,
+                budget_tier  = EXCLUDED.budget_tier,
+                routing_mode = EXCLUDED.routing_mode,
+                updated_at   = NOW()
         """), {
             "po_no":        g["po_no"],
             "cost_center":  g["cost_center"],
             "unit":         g["unit"],
             "tier":         g["tier"],
+            "budget_tier":  g["budget_tier"],
+            "routing_mode": g["routing_mode"],
             "amount":       g["total_amount"],
             "po_date":      g["po_date"],
             "supplier":     g["supplier"],
         })
+        conn.commit()
+
+
+def _mark_checked(po_no: str, checked_date):
+    """Record the date every line item on this PO first had a Checked By name."""
+    engine = get_engine()
+    with engine.connect() as conn:
+        conn.execute(text("""
+            UPDATE tech_po_tracking
+            SET checked_at = :checked_date, updated_at = NOW()
+            WHERE po_no = :po_no AND checked_at IS NULL
+        """), {"po_no": po_no, "checked_date": checked_date})
+        conn.commit()
+
+
+def _mark_check_requested(po_no: str):
+    """Record that the one-off 'this PO needs your Checked By' request has gone out."""
+    engine = get_engine()
+    with engine.connect() as conn:
+        conn.execute(text("""
+            UPDATE tech_po_tracking
+            SET check_request_sent_at = NOW(),
+                updated_at = NOW()
+            WHERE po_no = :po_no
+        """), {"po_no": po_no})
+        conn.commit()
+
+
+def _send_checked_notice(po_no: str, recipients: list[dict]):
+    """Record that the one-off post-check Director notice went out, and close the PO out for good."""
+    engine = get_engine()
+    names = ", ".join(r["name"] for r in recipients) if recipients else None
+    with engine.connect() as conn:
+        conn.execute(text("""
+            UPDATE tech_po_tracking
+            SET checked_notice_sent_at = NOW(),
+                escalation_final = TRUE,
+                day3_sent_at = NOW(),
+                day3_recipients = :names,
+                updated_at = NOW()
+            WHERE po_no = :po_no
+        """), {"po_no": po_no, "names": names})
         conn.commit()
 
 
@@ -402,9 +690,11 @@ def _log_escalation(po_no: str, stage: int, recipients: list[dict]):
 #   8  Bal. Qty       9  Rate          10  Amount         11  Sales Tax
 #  12  ApprovedBy    13  Cost Center   14  Code(supplier) 15  Supplier
 #  16  Nature        17  Item_Type     18  Code           19  Machine
-#  20  Fixed Type
+#  20  Fixed Type    21  Checked By (NEW - added by manager, Dec 2026)
 #
-# Unapproved = ApprovedBy (col 12) is blank
+# Unapproved = ApprovedBy (col 12) is blank. "Checked By" (col 21) is a
+# per-line-item field; a PO only counts as "checked" once every one of its
+# item lines carries a name there (see _po_is_fully_checked).
 # Supplier group header rows: "XXXXXXXX - Supplier Name" in col 0, sparse row
 #
 # NOTE: unlike the old version, this no longer filters by a fixed "3+ days"
@@ -527,6 +817,8 @@ def _parse_tech_po_log(filepath: str) -> list[dict]:
             "nature":      _sv(row, 16),
             "item_type":   _sv(row, 17),
             "machine":     _sv(row, 19),
+            "fixed_type":  _sv(row, 20),
+            "checked_by":  _sv(row, 21),
         })
 
     return rows
@@ -570,7 +862,9 @@ TIER_LABELS = {
     ("PT3",    "high"): "Amount > Rs. 200,000",
     ("SHARED", "low"):  "Amount ≤ Rs. 200,000",
     ("SHARED", "high"): "Amount > Rs. 200,000",
-    ("ADMIN",  "all"):  "All Amounts",
+    ("ADMIN",  "fixed"):         "Fixed PO - All Amounts",
+    ("ADMIN",  "nonfixed_low"):  "Non-Fixed PO - Amount \u2264 Rs. 50,000",
+    ("ADMIN",  "nonfixed_high"): "Non-Fixed PO - Amount > Rs. 50,000",
     ("IT",     "low"):  "Amount ≤ Rs. 100,000",
     ("IT",     "high"): "Amount > Rs. 100,000",
 }
@@ -873,6 +1167,103 @@ def _build_email_body_html(
 </html>"""
 
 
+def _get_checked_notice_recipients() -> list[dict]:
+    """Recipient(s) for the one-off 'checked, still unapproved 3 days later' notice: always the Director."""
+    if TEST_MODE:
+        return [{"name": ANAS["name"], "email": _test_recipient_for(ANAS)["email"]}]
+    return [ANAS]
+
+
+def _build_check_request_email_html(recipient_name: str, g: dict, unit: str, as_on: str) -> str:
+    """
+    The one-off notice sent the moment a PO crosses its monthly budget and
+    moves onto the "checked" track: tells the recipient(s) this PO needs
+    every line item marked Checked By, and that it'll go straight to the
+    Director if it's still unapproved {CHECKED_NOTICE_DELAY_DAYS} days
+    after that.
+    """
+    unit_label = UNIT_LABELS.get(unit, unit)
+    display_groups = _filter_zero_rate_for_display([g])
+    table_html = _build_po_table_html(display_groups) if display_groups else ""
+
+    return f"""
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <style>
+    body, table, td {{ font-family: -apple-system, Segoe UI, Arial, Helvetica, sans-serif; }}
+    body {{ font-size: 14px; color: #2b2f3a; line-height: 1.6; margin: 0; padding: 0; background-color: #ffffff; }}
+    .footer-note {{ font-size: 11.5px; color: #9aa0ab; }}
+  </style>
+</head>
+<body style="margin:0; padding:0; background-color:#ffffff;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#ffffff;">
+    <tr>
+      <td style="padding:22px;">
+        <p>Dear <strong>{recipient_name}</strong>,</p>
+        <div style="background-color:#fdf3e7; border-left:4px solid #b4720c; padding:10px 14px; margin-bottom:16px; font-size:13px; color:#5c4000;">
+          PO <strong>{g["po_no"]}</strong> ({unit_label}) has pushed this month's unapproved-PO
+          total past the budget for your tier. Kindly mark <strong>Checked By</strong> on
+          every item of this PO once reviewed. If it is still
+          <strong style="color:#8a1f1f;">Un-Approved</strong> {CHECKED_NOTICE_DELAY_DAYS} days after
+          it is fully checked, it will be escalated directly to the Director.
+        </div>
+        <p>As on <strong>{as_on}</strong>.</p>
+        {table_html}
+        <br>
+        <p>Regards,<br><strong>PTP</strong></p>
+        <p class="footer-note">This is an automated alert generated by PTP AI. Please do not reply to this email.</p>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
+
+
+def _build_checked_notice_email_html(recipient_name: str, g: dict, unit: str, checked_at, as_on: str) -> str:
+    """
+    The single notice sent once a 'PO is Checked' PO is still unapproved
+    CHECKED_NOTICE_DELAY_DAYS after every item on it was marked Checked By.
+    Reuses the same PO table as the normal stage emails.
+    """
+    unit_label = UNIT_LABELS.get(unit, unit)
+    display_groups = _filter_zero_rate_for_display([g])
+    table_html = _build_po_table_html(display_groups) if display_groups else ""
+    checked_label = checked_at.strftime("%d-%b-%Y") if checked_at else "-"
+
+    return f"""
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <style>
+    body, table, td {{ font-family: -apple-system, Segoe UI, Arial, Helvetica, sans-serif; }}
+    body {{ font-size: 14px; color: #2b2f3a; line-height: 1.6; margin: 0; padding: 0; background-color: #ffffff; }}
+    .footer-note {{ font-size: 11.5px; color: #9aa0ab; }}
+  </style>
+</head>
+<body style="margin:0; padding:0; background-color:#ffffff;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#ffffff;">
+    <tr>
+      <td style="padding:22px;">
+        <p>Dear <strong>{recipient_name}</strong>,</p>
+        <div style="background-color:#fdf3e7; border-left:4px solid #b4720c; padding:10px 14px; margin-bottom:16px; font-size:13px; color:#5c4000;">
+          PO <strong>{g["po_no"]}</strong> ({unit_label}) was checked and marked by the
+          concerned approver(s) on <strong>{checked_label}</strong> and remains
+          <strong style="color:#8a1f1f;">Un-Approved</strong> {CHECKED_NOTICE_DELAY_DAYS} days later.
+          It is being escalated directly to you as the Director.
+        </div>
+        <p>Kindly review and approve at your earliest, as on <strong>{as_on}</strong>.</p>
+        {table_html}
+        <br>
+        <p>Regards,<br><strong>PTP</strong></p>
+        <p class="footer-note">This is an automated alert generated by PTP AI. Please do not reply to this email.</p>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
+
+
 # ══════════════════════════════════════════════════════════════════════════════
 # SEND HELPER
 # ══════════════════════════════════════════════════════════════════════════════
@@ -924,31 +1315,56 @@ def _send_to_recipients(
 # MAIN ENTRY POINT
 # ══════════════════════════════════════════════════════════════════════════════
 
-def send_unapproved_tech_po_alerts():
+def send_unapproved_tech_po_alerts(test_filepath: str = None, test_today=None):
     """
     Entry point called by APScheduler every weekday (Mon-Fri) at 3:00 PM PKT.
 
+    test_filepath / test_today (TESTING ONLY — leave None in production):
+    the scheduler never passes these, so production behaviour is unchanged.
+    For manual edge-case testing, pass:
+      - test_filepath: path to a throwaway .xls/.xlsx you built by hand with
+        fake PO numbers (e.g. "TEST-0001") and fake cost centers/amounts, so
+        you can freely construct the amount bands, Fixed/Non-Fixed split,
+        and "Checked By" states you want to exercise, without touching the
+        real ERP export.
+      - test_today: a `date` to pretend "today" is, so you can test the
+        Day 1 / Day 3 / Day 4 / Day 10 stage boundaries by just setting a
+        PO Date far enough in the past in your test file, instead of
+        waiting 10 real calendar days. Defaults to the real today.
+    Use fake PO numbers that can't collide with anything in tech_po_tracking
+    for real POs — the stage/routing_mode state is persisted per PO No., so
+    a reused real PO number would corrupt that PO's real escalation history.
+
     1. Parse tech PO log -> every currently-unapproved line item (any age)
-    2. Group by PO No., compute total amount per PO + calendar days pending
+    2. Group by PO No., compute total amount, Fixed/Non-Fixed bucket, and
+       calendar days pending
     3. Compare against tech_po_tracking in Postgres:
          - POs that were tracked+open but have now disappeared -> approved
-         - POs whose computed stage > their stored stage -> need the next
-           escalation email (stage advances silently, with no email, only
-           if a unit/tier/stage combo has no configured recipients)
-    4. Bucket the POs that need a NEW stage email by (unit, tier, stage)
-       -> one email per bucket per recipient
-    5. Log every stage transition for the future Power BI dashboard
+    4. Resolve routing for every PO:
+         - carry forward sticky routing_mode/budget_tier/tier for POs
+           already flagged "moved" or "checked" in a previous run
+         - for everything still "standard", run the FIFO budget check
+           (_apply_budget_overflow) and flag any new overflow
+         - for POs eligible for the optional (unconditional) check
+           fast-track, see if every item is now Checked By'd
+    5. For "checked"-track POs (budget-forced or optional-fast-track-fired):
+       no day-based ladder — just the one Director notice
+       CHECKED_NOTICE_DELAY_DAYS after the check date, then done for good.
+    6. For "standard"/"moved" POs: the existing day-based 4-stage ladder,
+       using the tier that's actually in effect (overridden to the target
+       tier for "moved" POs).
+    7. Log every stage transition / checked notice for the Power BI dashboard.
     """
-    as_on  = datetime.now().strftime("%d/%m/%Y")
-    today  = datetime.now().date()
+    today  = test_today if test_today is not None else datetime.now().date()
+    as_on  = today.strftime("%d/%m/%Y")
 
-    logger.info(f"[tech_po_alerts] Job started — {as_on}")
+    logger.info(f"[tech_po_alerts] Job started — {as_on}" + (" [TEST RUN]" if test_filepath or test_today else ""))
 
     if not EMAIL_ADDRESS or not EMAIL_PASSWORD:
         logger.error("[tech_po_alerts] Email credentials not configured. Aborting.")
         return
 
-    filepath = os.path.join(ERP_REPORTS_BASE_PATH, TECH_PO_FILE)
+    filepath = test_filepath or os.path.join(ERP_REPORTS_BASE_PATH, TECH_PO_FILE)
     if not os.path.exists(filepath):
         logger.error(f"[tech_po_alerts] File not found: {filepath}")
         return
@@ -980,6 +1396,7 @@ def send_unapproved_tech_po_alerts():
                 "po_date":      row["po_date"],
                 "cost_center":  row["cost_center"],
                 "unit":         row["unit"],
+                "fixed_type":   row["fixed_type"],
                 "total_amount": 0.0,
                 "items":        [],
             }
@@ -989,6 +1406,8 @@ def send_unapproved_tech_po_alerts():
             po_map[key]["po_date"] = row["po_date"]
         if not po_map[key]["supplier"] and row["supplier"]:
             po_map[key]["supplier"] = row["supplier"]
+        if not po_map[key]["fixed_type"] and row["fixed_type"]:
+            po_map[key]["fixed_type"] = row["fixed_type"]
 
     tracking_map = _get_tracking_map()
 
@@ -998,7 +1417,27 @@ def send_unapproved_tech_po_alerts():
         # PO correctly escalates straight to the Director on day one.
         g["days_pending"] = _days_between(g["po_date"], today)
         g["stage"] = _stage_for_days(g["days_pending"])
-        g["tier"] = _get_tier(g["unit"], g["total_amount"])
+        g["fully_checked"] = _po_is_fully_checked(g)
+
+        tracked = tracking_map.get(g["po_no"])
+        if tracked and tracked.get("routing_mode") in ("moved", "checked"):
+            # Sticky — this PO already left "standard" routing in a past
+            # run and stays on that track for life, even if its budget
+            # bucket later drops back under the limit.
+            g["budget_tier"]   = tracked["budget_tier"]
+            g["routing_mode"]  = tracked["routing_mode"]
+            g["tier"]          = tracked["tier"]
+        else:
+            # Either brand new, or still "standard" as of the last run —
+            # bucket membership is locked in the first time we see the PO
+            # (not recomputed from today's amount) so a later edit can't
+            # silently move it to a different bucket mid-escalation.
+            if tracked and tracked.get("budget_tier"):
+                g["budget_tier"] = tracked["budget_tier"]
+            else:
+                g["budget_tier"] = _get_tier(g["unit"], g["total_amount"], g["fixed_type"])
+            g["routing_mode"] = "standard"
+            g["tier"] = g["budget_tier"]
 
     logger.info(f"[tech_po_alerts] {len(po_map)} unique unapproved PO(s) in file.")
 
@@ -1020,27 +1459,96 @@ def send_unapproved_tech_po_alerts():
     if newly_approved:
         logger.info(f"[tech_po_alerts] Marked approved: {sorted(newly_approved)}")
 
-    # ── 4. Work out which POs need a new stage email, and bucket them ──────
-    buckets: dict[tuple, list] = {}       # (unit, tier, stage) -> [po groups]
-    silent_advance: list[tuple] = []      # (po_no, stage) for empty-recipient stages
+    # ── 4. Budget-overflow pass (FIFO by PO date, within still-standard POs) ─
+    # Monthly budgets: each bucket only sums POs dated within the same
+    # calendar month (see _budget_bucket_key). "moved" reassigns budget_tier
+    # /tier in place and stays "standard" (so it's checked against the
+    # receiving tier's own budget too); "checked" is terminal.
+    pending = [g for g in po_map.values() if g["routing_mode"] == "standard"]
+    overflow_flags = _apply_budget_overflow(pending)
+    newly_checked: list[dict] = []   # POs that just crossed into "checked" THIS run
+    for po_no, mode in overflow_flags.items():
+        g = po_map[po_no]
+        if mode == "checked":
+            g["routing_mode"] = "checked"
+            newly_checked.append(g)
+        logger.info(
+            f"[tech_po_alerts] PO {po_no} ({g['unit']}/{g['budget_tier']}, "
+            f"Rs. {g['total_amount']:,.0f}) crossed its monthly budget -> {mode}"
+        )
 
+    # Persist bucket membership / routing_mode for every open PO before
+    # working out what (if anything) needs to go out this run.
     for g in po_map.values():
         _upsert_tracking_base(g)
 
+    # ── 5. "Checked" track — a one-off "please check" request, then (once
+    #        every item is marked) no ladder, just the one post-check notice ─
+    check_request_sends: list[dict] = []    # POs needing the "please check" email this run
+    checked_notice_sends: list[dict] = []    # POs needing the post-check Director notice this run
+    for g in po_map.values():
         tracked = tracking_map.get(g["po_no"])
+        if tracked and tracked.get("escalation_final"):
+            continue  # already fully resolved via the checked path — nothing more, ever
+
+        on_checked_track = g["routing_mode"] == "checked"
+        optional_fast_track = (g["unit"], g["tier"]) in OPTIONAL_CHECK_TIERS
+
+        if not (on_checked_track or optional_fast_track):
+            continue
+
+        if on_checked_track and not (tracked and tracked.get("check_request_sent_at")):
+            # First time this PO has crossed into "checked" — tell the
+            # tier's usual recipient(s) to review and mark Checked By.
+            check_request_sends.append(g)
+
+        checked_at = tracked.get("checked_at") if tracked else None
+        if checked_at is None and g["fully_checked"]:
+            _mark_checked(g["po_no"], today)
+            checked_at = today
+            logger.info(f"[tech_po_alerts] PO {g['po_no']} fully Checked By as of {today}.")
+
+        if checked_at is None:
+            # Budget-forced "checked" PO still waiting to be checked at all
+            # -> no further automated email this run beyond the request
+            # above. Optional-fast-track PO not checked yet -> falls
+            # through to the normal ladder below, unaffected.
+            continue
+
+        days_since_check = _days_between(checked_at, today)
+        already_sent = bool(tracked and tracked.get("checked_notice_sent_at"))
+        if not already_sent and days_since_check >= CHECKED_NOTICE_DELAY_DAYS:
+            g["checked_at"] = checked_at
+            checked_notice_sends.append(g)
+        # else: checked but not yet CHECKED_NOTICE_DELAY_DAYS past it (or
+        # the notice already went out) — budget-forced POs get no other
+        # email in the meantime (blank Day1 in the matrix); optional-
+        # fast-track POs are skipped from the normal ladder too, in step 6,
+        # via the `checked_at and not checked_notice_sent_at` check there.
+
+    # ── 6. Standard/"moved" ladder for everything else ──────────────────────
+    buckets: dict[tuple, list] = {}       # (unit, tier, stage) -> [po groups]
+    silent_advance: list[tuple] = []      # (po_no, stage) for empty-recipient stages
+    checked_po_nos = {g["po_no"] for g in checked_notice_sends}
+
+    for g in po_map.values():
+        if g["routing_mode"] == "checked" or g["po_no"] in checked_po_nos:
+            continue  # handled entirely by the checked-notice path above
+
+        tracked = tracking_map.get(g["po_no"])
+        if tracked and tracked.get("escalation_final"):
+            continue
+        if tracked and tracked.get("checked_at") and not tracked.get("checked_notice_sent_at"):
+            # Optional-fast-track PO that's been checked and is waiting out
+            # its 3-day clock (handled in step 5) — don't also run the
+            # normal ladder for it this run.
+            continue
+
         db_stage = tracked["stage"] if tracked else 0
         new_stage = g["stage"]
 
         if new_stage <= db_stage or new_stage < 1:
             continue  # nothing new to send for this PO on this run
-
-        # Route using the tier locked in when this PO was first seen, not a
-        # tier recomputed from today's (possibly edited) amount — so adding
-        # an item or changing a rate/amount mid-escalation can't silently
-        # switch which person/HOD the next stage goes to. The email body
-        # below still reflects the current, up-to-date items/amount.
-        if tracked and tracked.get("tier"):
-            g["tier"] = tracked["tier"]
 
         recipients = _get_stage_recipients(g["unit"], g["tier"], new_stage)
         if recipients:
@@ -1052,8 +1560,34 @@ def send_unapproved_tech_po_alerts():
     for po_no, stage in silent_advance:
         _advance_stage(po_no, stage, [])
 
-    # ── 5. Send ───────────────────────────────────────────────────────────
     total_sent = 0
+
+    # ── 7a. Send the one-off "please check" requests (budget just crossed) ──
+    for g in check_request_sends:
+        recipients = _get_stage_recipients(g["unit"], g["tier"], 1)  # same people as the tier's normal Day-1/HOD
+        if not recipients:
+            continue
+        unit_label = UNIT_LABELS.get(g["unit"], g["unit"])
+        subject = f"Action Required (Checked By Needed): PO {g['po_no']} – {unit_label} – {as_on}"
+        for r in recipients:
+            html = _build_check_request_email_html(r["name"], g, g["unit"], as_on)
+            sent, _ = _send_to_recipients([r], subject, html)
+            total_sent += len(sent)
+        _log_escalation(g["po_no"], 1, recipients)
+        _mark_check_requested(g["po_no"])
+
+    # ── 7b. Send the checked-track post-check Director notices ──────────────
+    checked_recipients = _get_checked_notice_recipients()
+    for g in checked_notice_sends:
+        subject = f"Action Required (Checked - Escalated to Director): PO {g['po_no']} – {UNIT_LABELS.get(g['unit'], g['unit'])} – {as_on}"
+        for r in checked_recipients:
+            html = _build_checked_notice_email_html(r["name"], g, g["unit"], g["checked_at"], as_on)
+            sent, _ = _send_to_recipients([r], subject, html)
+            total_sent += len(sent)
+        _log_escalation(g["po_no"], 3, checked_recipients)
+        _send_checked_notice(g["po_no"], checked_recipients)
+
+    # ── 7c. Send the standard/moved-tier ladder emails ──────────────────────
     for (unit, tier, stage), po_groups in buckets.items():
         recipients = _get_stage_recipients(unit, tier, stage)
         unit_label = UNIT_LABELS.get(unit, unit)
@@ -1087,4 +1621,7 @@ def send_unapproved_tech_po_alerts():
             _log_escalation(g["po_no"], stage, recipients)
             _advance_stage(g["po_no"], stage, recipients)
 
-    logger.info(f"[tech_po_alerts] Done. Total emails sent: {total_sent}.")
+    logger.info(
+        f"[tech_po_alerts] Done. Total emails sent: {total_sent} "
+        f"(check-requests: {len(check_request_sends)}, checked-notices: {len(checked_notice_sends)})."
+    )
