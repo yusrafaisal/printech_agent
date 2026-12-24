@@ -37,7 +37,7 @@ _run_lock = threading.Lock()
 
 # ── Config ────────────────────────────────────────────────────────────────────
 
-GATEPASS_FILE = "fin_gatepass_comp.xls"
+GATEPASS_FILE = r"\\192.168.40.9\ERP Reports\fin_gatepass_comp.xls"
 
 MIN_DAYS_OVERDUE = 3
 
