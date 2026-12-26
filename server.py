@@ -119,7 +119,7 @@ async def lifespan(app):
     )
     scheduler.add_job(
         run_gate_pass_check,
-        trigger=CronTrigger(hour=11, minute=20, timezone="UTC"),  # 4:00 PM PKT
+        trigger=CronTrigger(hour=11, minute=30, timezone="UTC"),  # 4:00 PM PKT
         id="gate_pass_alerts",
         replace_existing=True,
         misfire_grace_time=3600,

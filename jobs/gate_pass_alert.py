@@ -41,12 +41,13 @@ _run_lock = threading.Lock()
 
 # ── Config ────────────────────────────────────────────────────────────────────
 
-# Using the mapped drive letter since the exact UNC share name is unconfirmed
-# (Explorer's "ERP Reports" label may not match the real share name on the
-# server) and Z: is already known to work. If this job later runs under a
-# different user/session that doesn't have Z: mapped, switch back to the
-# correct UNC path once confirmed.
-GATEPASS_FILE = r"Z:\fin_gatepass_comp.xls"
+# Confirmed via `net use Z:` — the real share name has TWO spaces between
+# "ERP" and "Reports" (not one), which is why an earlier UNC guess failed.
+# Using the UNC path (not the Z: drive letter) because this job runs under
+# an NSSM service, which runs in its own Windows session — Z: is only
+# mapped in the interactive Administrator desktop session, not the
+# service's session, so the drive letter isn't visible there.
+GATEPASS_FILE = r"\\192.168.40.9\ERP  Reports\fin_gatepass_comp.xls"
 
 MIN_DAYS_OVERDUE = 3       # first alert fires once a gate pass is this many days old
 RESEND_INTERVAL_DAYS = 2  # after that, re-alert every N days until GRN is filled in
