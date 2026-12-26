@@ -61,7 +61,7 @@ from jobs.weekly_stock_p1_qc_reject import send_weekly_stock_p1_qc_reject_email
 from jobs.unapproved_po_alerts import send_unapproved_po_alerts
 from jobs.customer_aging_email import send_customer_aging_emails
 from jobs.unapproved_tech_po_alerts import send_unapproved_tech_po_alerts
-from jobs.gate_pass_alerts import run_gate_pass_check
+from jobs.gate_pass_alert import run_gate_pass_check
 
 scheduler = AsyncIOScheduler()
 
@@ -119,7 +119,7 @@ async def lifespan(app):
     )
     scheduler.add_job(
         run_gate_pass_check,
-        trigger=CronTrigger(hour=11, minute=0, timezone="UTC"),  # 4:00 PM PKT
+        trigger=CronTrigger(hour=11, minute=20, timezone="UTC"),  # 4:00 PM PKT
         id="gate_pass_alerts",
         replace_existing=True,
         misfire_grace_time=3600,
