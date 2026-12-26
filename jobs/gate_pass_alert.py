@@ -10,9 +10,13 @@ Reads the "GATE PASS AND GRN COMPARISION" report, finds gate passes where:
   - The gate pass date is 3 or more days before today
 
 ...and emails them, split by section header (PT-1 / PT-2 / PT-3 / TECH), to
-that unit's recipient list. Each qualifying GPI No. is alerted on ONCE EVER —
-a persisted "already alerted" watermark file prevents repeat emails for the
-same gate pass on later runs.
+that unit's recipient list. First alert fires once a gate pass crosses the
+3-day-overdue mark; if it's STILL blank, it's re-alerted every other day
+after that (day 3, day 5, day 7, ...) until column M finally gets a GRN
+reference — at which point it naturally stops appearing in the blank-GRN
+set and is dropped from the "last alerted" record. A persisted JSON file
+tracks, per GPI No., the date it was last alerted on, so the 2-day spacing
+survives restarts.
 
 Intended to be registered with APScheduler as a daily cron job at 15:00
 (see `if __name__ == "__main__"` block at the bottom for a standalone example,
@@ -37,39 +41,45 @@ _run_lock = threading.Lock()
 
 # ── Config ────────────────────────────────────────────────────────────────────
 
+# Using the mapped drive letter since the exact UNC share name is unconfirmed
+# (Explorer's "ERP Reports" label may not match the real share name on the
+# server) and Z: is already known to work. If this job later runs under a
+# different user/session that doesn't have Z: mapped, switch back to the
+# correct UNC path once confirmed.
 GATEPASS_FILE = r"Z:\fin_gatepass_comp.xls"
 
-MIN_DAYS_OVERDUE = 3
+MIN_DAYS_OVERDUE = 3       # first alert fires once a gate pass is this many days old
+RESEND_INTERVAL_DAYS = 2  # after that, re-alert every N days until GRN is filled in
 
 RECIPIENTS = {
     "PT-1": [
         # {"name": "Abdul Qayyum", "email": "abdul.qayyum@printechpackages.com"},
         # {"name": "Fazal Wahab",  "email": "store.gravure@printechpackages.com"},
         # {"name": "Ali Rehman",   "email": "ali.rehman@printechpackages.com"},
-        # {"name": "Basit Shakeel", "email": "erp.support@printechpackages.com"},
-        {"name": "Yusra Faisal", "email": "yusra.faisal@printechpackages.com"}, # testing
+        {"name": "Basit Shakeel", "email": "erp.support@printechpackages.com"},
+        {"name": "Yusra Faisal",  "email": "yusra.faisal@printechpackages.com"},  # testing
     ],
     "PT-2": [
         # {"name": "Abdul Qayyum", "email": "abdul.qayyum@printechpackages.com"},
         # {"name": "Shariq",       "email": "pt2@printechpackages.com"},
         # {"name": "Zuniar",       "email": "zunair@printechpackages.com"},
-        # {"name": "Basit Shakeel", "email": "erp.support@printechpackages.com"},
-        {"name": "Yusra Faisal", "email": "yusra.faisal@printechpackages.com"}, # testing
+        {"name": "Basit Shakeel", "email": "erp.support@printechpackages.com"},
+        {"name": "Yusra Faisal",  "email": "yusra.faisal@printechpackages.com"},  # testing
     ],
     "PT-3": [
         # {"name": "Abdul Qayyum",    "email": "abdul.qayyum@printechpackages.com"},
         # {"name": "Shahroz Ansari",  "email": "shahroz.ansari@printechpackages.com"},
         # {"name": "Muhammad Waseem", "email": "store.offset@printechpackages.com"},
         # {"name": "Hamid Ullah",     "email": "pt3store@printechpackages.com"},
-        # {"name": "Basit Shakeel", "email": "erp.support@printechpackages.com"},
-        {"name": "Yusra Faisal", "email": "yusra.faisal@printechpackages.com"}, # testing
+        {"name": "Basit Shakeel", "email": "erp.support@printechpackages.com"},
+        {"name": "Yusra Faisal",  "email": "yusra.faisal@printechpackages.com"},  # testing
     ],
     "TECH": [
         # {"name": "Abdul Qayyum",  "email": "abdul.qayyum@printechpackages.com"},
         # {"name": "Muhammad Haris","email": "mharis@printechpackages.com"},
         # {"name": "Izhar Ahmed",   "email": "izharahmed@printechpackages.com"},
-        # {"name": "Basit Shakeel", "email": "erp.support@printechpackages.com"},
-        {"name": "Yusra Faisal", "email": "yusra.faisal@printechpackages.com"}, # testing
+        {"name": "Basit Shakeel", "email": "erp.support@printechpackages.com"},
+        {"name": "Yusra Faisal",  "email": "yusra.faisal@printechpackages.com"},  # testing
     ],
 }
 
@@ -78,9 +88,10 @@ RECIPIENTS = {
 SECTION_LABELS = {"PT-1", "PT-2", "PT-3", "TECH"}
 
 # Stored in the repo root, same pattern as last_updated_*.txt files, but here
-# it's a JSON list of GPI numbers already alerted (not a single watermark),
-# since we send exactly ONE alert per gate pass, ever, regardless of when it
-# finally gets its GRN.
+# it's a JSON object mapping GPI No. -> the date (YYYY-MM-DD) it was last
+# alerted on, since each gate pass can be re-alerted multiple times (every
+# RESEND_INTERVAL_DAYS) until its GRN is filled in — a simple "already sent"
+# set isn't enough to support that.
 _BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 ALERTED_FILE = os.path.join(_BASE_DIR, "..", "alerted_gatepass_numbers.json")
 ALERTED_FILE = os.path.normpath(ALERTED_FILE)
@@ -106,23 +117,28 @@ COL_MAP = {
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-def _read_alerted_numbers() -> set[int]:
-    """Return the set of GPI numbers already alerted on, or empty set if none yet."""
+def _read_alert_state() -> dict[int, date]:
+    """Return {gpi_no: last_alerted_date}, or empty dict if no state yet."""
     try:
         if os.path.exists(ALERTED_FILE):
             with open(ALERTED_FILE) as f:
-                return set(json.load(f))
+                raw = json.load(f)
+            return {
+                int(gpi_no): datetime.strptime(d, "%Y-%m-%d").date()
+                for gpi_no, d in raw.items()
+            }
     except Exception as e:
-        logger.error(f"[gate_pass_alert] Failed to read alerted-numbers file: {e}")
-    return set()
+        logger.error(f"[gate_pass_alert] Failed to read alert-state file: {e}")
+    return {}
 
 
-def _write_alerted_numbers(numbers: set[int]):
+def _write_alert_state(state: dict[int, date]):
     try:
+        serializable = {str(gpi_no): d.strftime("%Y-%m-%d") for gpi_no, d in state.items()}
         with open(ALERTED_FILE, "w") as f:
-            json.dump(sorted(numbers), f)
+            json.dump(serializable, f)
     except Exception as e:
-        logger.error(f"[gate_pass_alert] Failed to write alerted-numbers file: {e}")
+        logger.error(f"[gate_pass_alert] Failed to write alert-state file: {e}")
 
 
 def _parse_gate_pass(filepath: str) -> list[dict]:
@@ -206,14 +222,29 @@ def _parse_gate_pass(filepath: str) -> list[dict]:
     return rows
 
 
-def _is_pending(record: dict, today: date) -> bool:
-    """GRN ref blank AND gate pass date is 3+ days old."""
+def _is_overdue(record: dict, today: date) -> bool:
+    """GRN ref blank AND gate pass date is 3+ days old (regardless of past alerts)."""
     if record["grn_ref"] != "":
         return False
     if record["trans_date"] is None:
         # Can't evaluate age without a date — skip rather than guess.
         return False
     return (today - record["trans_date"]).days >= MIN_DAYS_OVERDUE
+
+
+def _should_alert(record: dict, today: date, state: dict[int, date]) -> bool:
+    """
+    True if this gate pass is overdue AND either:
+      - it's never been alerted on before, or
+      - it was last alerted RESEND_INTERVAL_DAYS or more days ago.
+    This is what gives the "every other day until resolved" behavior.
+    """
+    if not _is_overdue(record, today):
+        return False
+    last_alerted = state.get(record["gpi_no"])
+    if last_alerted is None:
+        return True
+    return (today - last_alerted).days >= RESEND_INTERVAL_DAYS
 
 
 def _build_email_html(recipient_name: str, records: list[dict], section: str, as_on: str) -> str:
@@ -302,10 +333,11 @@ def _send_to_recipients(recipients: list[dict], subject: str, html_body: str):
 def run_gate_pass_check(filepath: str = None):
     """
     Entry point — call this once a day (e.g. 15:00 via APScheduler cron).
-    Finds gate passes with blank GRN ref that are 3+ days overdue and not yet
-    alerted on, emails them split by section, then records them as alerted so
-    they're never emailed again (even once the GRN is later filled in, or if
-    they remain unresolved indefinitely).
+    Finds gate passes with blank GRN ref that are 3+ days overdue and due for
+    an alert (first time, or RESEND_INTERVAL_DAYS since their last alert),
+    emails them split by section, then updates each one's last-alerted date.
+    A gate pass stops appearing entirely once its GRN is filled in, and its
+    entry is pruned from the state file at that point.
     """
     if not _run_lock.acquire(blocking=False):
         logger.info("[gate_pass_alert] Already running; skipping overlapping trigger.")
@@ -336,25 +368,31 @@ def _run_gate_pass_check(filepath: str):
         logger.warning("[gate_pass_alert] No gate pass rows found in file.")
         return
 
-    already_alerted = _read_alerted_numbers()
-    logger.info(f"[gate_pass_alert] {len(already_alerted)} gate passes previously alerted.")
+    state = _read_alert_state()
+    logger.info(f"[gate_pass_alert] {len(state)} gate pass(es) tracked from previous runs.")
 
-    pending = [
-        r for r in all_rows
-        if _is_pending(r, today) and r["gpi_no"] not in already_alerted
-    ]
+    # Drop state entries for gate passes that are no longer blank (GRN filled
+    # in since we last saw them), so the file doesn't grow forever and so a
+    # GPI No. that's later re-raised (edge case) starts fresh.
+    still_blank_gpis = {r["gpi_no"] for r in all_rows if r["grn_ref"] == ""}
+    resolved = set(state) - still_blank_gpis
+    if resolved:
+        logger.info(f"[gate_pass_alert] {len(resolved)} previously-tracked gate pass(es) now resolved — clearing.")
+        state = {gpi_no: d for gpi_no, d in state.items() if gpi_no in still_blank_gpis}
 
-    if not pending:
-        logger.info("[gate_pass_alert] No new overdue gate passes without GRN.")
+    due = [r for r in all_rows if _should_alert(r, today, state)]
+
+    if not due:
+        logger.info("[gate_pass_alert] No overdue gate passes due for an alert today.")
+        _write_alert_state(state)  # still persist any pruning from above
         return
 
-    logger.info(f"[gate_pass_alert] {len(pending)} overdue gate pass(es) to alert on.")
+    logger.info(f"[gate_pass_alert] {len(due)} overdue gate pass(es) due for an alert.")
 
-    newly_alerted = set()
     total_sent = 0
 
     for section in SECTION_LABELS:
-        section_rows = [r for r in pending if r["section"] == section]
+        section_rows = [r for r in due if r["section"] == section]
         if not section_rows:
             continue
 
@@ -370,14 +408,14 @@ def _run_gate_pass_check(filepath: str):
             sent, failed = _send_to_recipients([r], subject, personalized)
             total_sent += len(sent)
 
-        newly_alerted.update(row["gpi_no"] for row in section_rows)
+        for row in section_rows:
+            state[row["gpi_no"]] = today
 
-    if newly_alerted:
-        _write_alerted_numbers(already_alerted | newly_alerted)
-        logger.info(
-            f"[gate_pass_alert] Marked {len(newly_alerted)} gate pass(es) as alerted. "
-            f"Total emails sent: {total_sent}."
-        )
+    _write_alert_state(state)
+    logger.info(
+        f"[gate_pass_alert] Updated last-alerted date for {len(due)} gate pass(es). "
+        f"Total emails sent: {total_sent}."
+    )
 
 
 if __name__ == "__main__":
